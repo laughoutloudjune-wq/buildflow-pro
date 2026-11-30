@@ -492,7 +492,7 @@ function documentShell(pagesHtml: string): string {
   .discount { color: #dc2626; }
 
   table { width: 100%; border-collapse: collapse; }
-  .table-card { background: #fff; border-radius: 12px; border: 1px solid ${c.cardBorder}; overflow: hidden; margin-bottom: 10px; flex: 1 1 auto; }
+  .table-card { background: #fff; border-radius: 12px; border: 1px solid ${c.cardBorder}; margin-bottom: 10px; flex: 1 1 auto; }
   thead tr { background: ${c.tableHead}; }
   th {
     text-align: left; padding: 7px 10px; font-size: 8px; font-weight: 700; color: ${c.muted};
@@ -512,6 +512,10 @@ function documentShell(pagesHtml: string): string {
 
   /* flex-wrap so a customized document with more than 2-3 signature slots
      drops to a second row instead of overflowing the page width. */
+  /* Keep headers repeating and boxes whole across page breaks; overflow:hidden on
+     .table-card would clip the table where it is split. */
+  thead { display: table-header-group; }
+  .card, .card-row, .delivery, .bottom-row, .notes, .words-card, .totals-card { break-inside: avoid; }
   .signature-row { display: flex; flex-wrap: wrap; justify-content: center; column-gap: 28px; row-gap: 16px; margin-top: 18px; page-break-inside: avoid; }
   .signature-box { flex: 0 0 165px; text-align: center; }
   .signature-img { height: 48px; object-fit: contain; object-position: bottom; margin-bottom: 3px; }

@@ -435,7 +435,7 @@ export function buildPurchaseOrderHtml(
 
   /* Items table */
   table { width: 100%; border-collapse: collapse; }
-  .table-card { background: #fff; border-radius: 12px; border: 1px solid ${c.cardBorder}; overflow: hidden; margin-bottom: 10px; flex: 1 1 auto; }
+  .table-card { background: #fff; border-radius: 12px; border: 1px solid ${c.cardBorder}; margin-bottom: 10px; flex: 1 1 auto; }
   thead tr { background: ${c.tableHead}; }
   th {
     text-align: left; padding: 7px 10px; font-size: 8px; font-weight: 700; color: ${c.muted};
@@ -443,7 +443,15 @@ export function buildPurchaseOrderHtml(
   }
   th.right, td.right { text-align: right; }
   td { padding: 7px 10px; font-size: 10px; border-top: 1px solid ${c.cardBorder}; vertical-align: top; }
-  tr { page-break-inside: avoid; }
+  /* Pagination: rows never split, the header row repeats on every page, and
+     the cards/totals/signatures below stay whole - Chromium otherwise slices a
+     flex box (e.g. the totals card) straight through the middle at a page
+     boundary. overflow:hidden is deliberately NOT used on .table-card: it
+     clips the table where it is fragmented across pages. */
+  thead { display: table-header-group; }
+  tr { break-inside: avoid; page-break-inside: avoid; }
+  .card, .card-row, .delivery, .bottom-row, .notes, .words-card, .totals-card, .table-card.boq { break-inside: avoid; }
+  .closing { break-inside: avoid; page-break-inside: avoid; }
   .idx { color: ${c.muted}; width: 26px; }
   .unit { color: ${c.muted}; font-size: 9.5px; width: 46px; }
   .item-name { font-size: 10px; }
@@ -568,6 +576,7 @@ export function buildPurchaseOrderHtml(
 
     ${options.showAllocations ? boqCheckBlock(boqCheck, order.outside_boq_reason) : ''}
 
+    <div class="closing">
     <div class="bottom-row">
       <div class="words-card">
         <div class="card-label">จำนวนเงินรวมทั้งสิ้น (ตัวอักษร)</div>
@@ -586,6 +595,7 @@ export function buildPurchaseOrderHtml(
     ${noteBlock}
 
     <div class="signature-row">${signatureBoxes}</div>
+    </div>
   </div>
 </body>
 </html>`

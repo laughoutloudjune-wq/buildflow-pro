@@ -112,7 +112,7 @@ export function buildPaymentVoucherHtml(voucher: PaymentVoucher): string {
   .strong { font-weight: 700; }
 
   table { width: 100%; border-collapse: collapse; }
-  .table-card { background: #fff; border-radius: 12px; border: 1px solid ${c.cardBorder}; overflow: hidden; margin-bottom: 10px; }
+  .table-card { background: #fff; border-radius: 12px; border: 1px solid ${c.cardBorder}; margin-bottom: 10px; }
   th { text-align: left; padding: 7px 10px; font-size: 8px; font-weight: 700; color: ${c.muted}; text-transform: uppercase; letter-spacing: 0.04em; border-bottom: 1.5px solid ${c.divider}; }
   th.right, td.right { text-align: right; }
   td { padding: 7px 10px; font-size: 10px; border-top: 1px solid ${c.cardBorder}; vertical-align: top; }
@@ -130,6 +130,10 @@ export function buildPaymentVoucherHtml(voucher: PaymentVoucher): string {
   .notes { margin-bottom: 10px; }
   .notes-text { font-size: 9.5px; color: ${c.muted}; line-height: 1.5; white-space: pre-wrap; }
 
+  /* Keep headers repeating and boxes whole across page breaks; overflow:hidden on
+     .table-card would clip the table where it is split. */
+  thead { display: table-header-group; }
+  .card, .card-row, .delivery, .bottom-row, .notes, .words-card, .totals-card { break-inside: avoid; }
   .signature-row { display: flex; flex-wrap: wrap; justify-content: center; column-gap: 28px; row-gap: 16px; margin-top: 18px; page-break-inside: avoid; }
   .signature-box { flex: 0 0 165px; text-align: center; }
   .signature-spacer { height: 48px; margin-bottom: 3px; }
