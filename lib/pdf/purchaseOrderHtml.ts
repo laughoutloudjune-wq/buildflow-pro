@@ -191,6 +191,75 @@ function boqCheckBlock(boqCheck: PurchaseOrderBoqCheck | null | undefined, outsi
     </div>`
 }
 
+
+// Runs inside the rendered page (headless Chromium), not in the app. Moves the
+// header block, each item row and each closing block (BOQ check, totals, notes,
+// signatures) onto fixed-height sheets, starting a new sheet - with the full
+// header and the table header repeated - whenever the next piece would overflow.
+// Pieces are never split. The renderer waits for body[data-paginated].
+const PAGINATE_SCRIPT = `
+(async function () {
+  try {
+    if (document.fonts && document.fonts.ready) await document.fonts.ready;
+    await Promise.all(Array.prototype.map.call(document.images, function (img) {
+      return img.complete ? null : new Promise(function (r) { img.onload = img.onerror = r; });
+    }));
+    var src = document.getElementById('src');
+    var top = src.querySelector('.top');
+    var thead = src.querySelector('.table-card thead');
+    var rows = Array.prototype.slice.call(src.querySelectorAll('.table-card tbody tr'));
+    var tail = Array.prototype.slice.call(src.querySelector('.tail').children);
+    var pages = [];
+    function newPage(withTable) {
+      var pg = document.createElement('div');
+      pg.className = 'page measuring';
+      var inner = document.createElement('div');
+      inner.className = 'inner';
+      pg.appendChild(inner);
+      inner.appendChild(top.cloneNode(true));
+      var ctx = { pg: pg, inner: inner, tbody: null };
+      if (withTable) {
+        var card = document.createElement('div');
+        card.className = 'table-card';
+        var table = document.createElement('table');
+        table.appendChild(thead.cloneNode(true));
+        ctx.tbody = document.createElement('tbody');
+        table.appendChild(ctx.tbody);
+        card.appendChild(table);
+        inner.appendChild(card);
+      }
+      document.body.appendChild(pg);
+      pages.push(pg);
+      return ctx;
+    }
+    function over(c) { return c.inner.scrollHeight > c.inner.clientHeight + 0.5; }
+    var cur = newPage(true);
+    rows.forEach(function (r) {
+      cur.tbody.appendChild(r);
+      if (over(cur) && cur.tbody.children.length > 1) {
+        cur.tbody.removeChild(r);
+        cur = newPage(true);
+        cur.tbody.appendChild(r);
+      }
+    });
+    tail.forEach(function (el) {
+      cur.inner.appendChild(el);
+      if (over(cur)) {
+        cur.inner.removeChild(el);
+        cur = newPage(false);
+        cur.inner.appendChild(el);
+      }
+    });
+    src.parentNode.removeChild(src);
+    pages.forEach(function (pg) { pg.classList.remove('measuring'); });
+    pages[pages.length - 1].classList.add('last');
+  } catch (e) {
+    console.error('paginate failed', e);
+  }
+  document.body.setAttribute('data-paginated', '1');
+})();
+`
+
 export function buildPurchaseOrderHtml(
   order: PurchaseOrder,
   fallbackSignatureUrl: string | null | undefined,
@@ -369,7 +438,17 @@ export function buildPurchaseOrderHtml(
      leaving a dead gap under a short item list. Has no effect once the
      item list is naturally taller than one page - flex-grow only adds
      space, it never forces the table shorter. */
-  .page { padding: 0.42in 0.45in; display: flex; flex-direction: column; min-height: 1078px; }
+  .page { padding: 0.42in 0.45in; height: 1078px; overflow: hidden; }
+  /* Pagination is done explicitly by the script at the bottom of the document
+     (see paginate()): it measures real rendered heights and fills one fixed-size
+     .page at a time, repeating the full header and table header on each. This
+     replaces relying on the browser's CSS fragmentation, which clipped and
+     split boxes at page edges in the deployed Chromium. */
+  .page .inner { height: 100%; display: flex; flex-direction: column; }
+  .page.measuring .table-card { flex: none; }
+  .page:not(.last) { break-after: page; page-break-after: always; }
+  @media screen { .page + .page { border-top: 1px dashed #c7c7cc; } }
+  #src { display: block; height: auto; overflow: visible; }
 
   /* Header
      The right column (title + number/date pills + any status stamp) is
@@ -495,7 +574,8 @@ export function buildPurchaseOrderHtml(
 </style>
 </head>
 <body>
-  <div class="page">
+  <div class="page" id="src">
+    <div class="top">
     <div class="header">
       <div class="company-block">
         ${logoBlock}
@@ -557,6 +637,8 @@ export function buildPurchaseOrderHtml(
         : ''
     }
 
+    </div>
+
     <div class="table-card">
       <table>
         <thead>
@@ -573,6 +655,7 @@ export function buildPurchaseOrderHtml(
       </table>
     </div>
 
+    <div class="tail">
     ${options.showAllocations ? boqCheckBlock(boqCheck, order.outside_boq_reason) : ''}
 
     <div class="bottom-row">
@@ -593,7 +676,9 @@ export function buildPurchaseOrderHtml(
     ${noteBlock}
 
     <div class="signature-row">${signatureBoxes}</div>
+    </div>
   </div>
+  <script>${PAGINATE_SCRIPT}</script>
 </body>
 </html>`
 }

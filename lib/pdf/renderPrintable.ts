@@ -163,6 +163,11 @@ async function renderWith(browser: Browser, html: string, format: 'pdf' | 'png')
     // because both are generated from this same HTML.
     await page.setViewport({ width: A4_WIDTH_PX, height: A4_HEIGHT_PX, deviceScaleFactor: PNG_SCALE })
     await page.setContent(html, { waitUntil: 'load' })
+    // Documents that paginate themselves (the PO) flag completion here; the
+    // others never set it, so give them no wait.
+    if (html.includes('PAGINATE') || html.includes('data-paginated') || html.includes('id="src"')) {
+      await page.waitForFunction("document.body.getAttribute('data-paginated') === '1'", { timeout: 15000 }).catch(() => {})
+    }
 
     if (format === 'png') {
       // A single tall image rather than paginated pages: this is the copy
@@ -173,7 +178,9 @@ async function renderWith(browser: Browser, html: string, format: 'pdf' | 'png')
       // has true paper proportions - a short document is exactly one A4, a
       // long one is exactly two, never a fraction.
       const contentHeight = await page.evaluate(() => {
-        const el = document.querySelector('.page')
+        const pages = document.querySelectorAll('.page')
+        if (pages.length > 1) return Math.ceil(document.body.scrollHeight)
+        const el = pages[0]
         return el ? Math.ceil(el.getBoundingClientRect().height) : document.body.scrollHeight
       })
       const sheets = Math.max(1, Math.ceil(contentHeight / A4_HEIGHT_PX))
