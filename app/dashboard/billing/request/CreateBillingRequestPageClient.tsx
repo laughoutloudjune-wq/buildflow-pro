@@ -16,7 +16,7 @@ import AdjustmentLineItems from '@/components/billings/AdjustmentLineItems'
 import { CheckCircle } from 'lucide-react'
 import { formatCurrency } from '@/lib/currency'
 import RecordedProgressCell from '@/components/billings/RecordedProgressCell'
-import type { RecordedProgress } from '@/lib/billing'
+import { compareBillingChrono, type RecordedProgress } from '@/lib/billing'
 import type { BillingAdjustmentForm, BillableJob, ContractorOption, ProgressHistoryItem, ProjectOption, SelectedBillingJobState } from '@/lib/types/billing'
 import { readLastProject, rememberLastProject } from '@/lib/last-project'
 
@@ -497,11 +497,7 @@ export default function CreateBillingRequestPageClient({
                                           <td colSpan={9} className="px-2 py-2 text-center text-slate-500">ยังไม่มีประวัติ</td>
                                         </tr>
                                       ) : (() => {
-                                        const asc = [...historyRows].sort((a: ProgressHistoryItem, b: ProgressHistoryItem) => {
-                                          const ta = new Date(a.billing_date || a.created_at || 0).getTime()
-                                          const tb = new Date(b.billing_date || b.created_at || 0).getTime()
-                                          return ta - tb
-                                        })
+                                        const asc = [...historyRows].sort((a: ProgressHistoryItem, b: ProgressHistoryItem) => compareBillingChrono(a, b))
                                         let paidSoFar = 0
                                         const withBalances = asc.map((h: ProgressHistoryItem) => {
                                           const beforePaid = paidSoFar

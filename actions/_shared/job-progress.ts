@@ -1,6 +1,6 @@
 import type { createClient } from '@/lib/supabase/server'
 import { fetchAllRows } from '@/actions/_shared/fetch-all-rows'
-import { latestRecordedByJob } from '@/lib/billing'
+import { compareBillingChrono, latestRecordedByJob } from '@/lib/billing'
 import { plannedPercentFromRows } from '@/lib/weekly-plan'
 import { pickLatestProgress } from '@/lib/cost-control/progress'
 
@@ -27,7 +27,7 @@ function clampPercent(n: number): number {
 type BillingJobRow = {
   job_assignment_id: string | null
   progress_percent: number | null
-  billings: { billing_date: string | null; created_at: string } | { billing_date: string | null; created_at: string }[] | null
+  billings: { billing_date: string | null; created_at: string; doc_no?: number | null } | { billing_date: string | null; created_at: string; doc_no?: number | null }[] | null
 }
 
 type WeeklyRow = { job_assignment_id: string | null; week_start: string; actual_pct: (number | null)[] | null }
@@ -45,10 +45,10 @@ export async function fetchLatestJobProgress(
   supabase: Supabase,
   scope: { jobIds: string[] } | { projectId: string }
 ): Promise<Map<string, JobProgress>> {
-  const billingByJob = new Map<string, { percent: number; asOf: string }>()
+  const billingByJob = new Map<string, { percent: number; asOf: string; bill: { billing_date: string | null; created_at: string; doc_no?: number | null } }>()
   const weeklyByJob = new Map<string, { percent: number; asOf: string }>()
 
-  const billingSelect = 'job_assignment_id, progress_percent, billings!inner (billing_date, created_at, status, type, project_id)'
+  const billingSelect = 'job_assignment_id, progress_percent, billings!inner (billing_date, created_at, doc_no, status, type, project_id)'
   let billingRows: BillingJobRow[] = []
   if ('jobIds' in scope) {
     for (const ids of chunk(scope.jobIds, CHUNK)) {
@@ -79,8 +79,9 @@ export async function fetchLatestJobProgress(
     if (!billing) continue
     const asOf = billing.billing_date || billing.created_at
     const prev = billingByJob.get(row.job_assignment_id)
-    if (!prev || new Date(asOf).getTime() >= new Date(prev.asOf).getTime()) {
-      billingByJob.set(row.job_assignment_id, { percent: clampPercent(row.progress_percent), asOf })
+    // Same-day bills tie on date: order by creation time / doc no, not by row order.
+    if (!prev || compareBillingChrono(billing, prev.bill) >= 0) {
+      billingByJob.set(row.job_assignment_id, { percent: clampPercent(row.progress_percent), asOf, bill: billing })
     }
   }
 
