@@ -1,4 +1,5 @@
 'use client'
+import { useTour } from '@/components/tour/TourProvider'
 
 import { useState, useTransition } from 'react'
 import { useUrlState } from '@/lib/use-url-state'
@@ -316,6 +317,8 @@ export default function PlotDetailPageClient({
     })
   }
 
+  // Hooks before the early return below.
+  useTour('plot', canSeeCost && canEditConstruction && !visibleTabs && !onClose && !!plot)
   if (!plot) return <div className="p-8 text-center text-red-500">ไม่พบข้อมูลแปลง</div>
 
   const hubTabs = canSeeCost && canEditConstruction && !visibleTabs && !onClose
@@ -360,7 +363,11 @@ export default function PlotDetailPageClient({
   return (
     <div className="space-y-6">
       <div className="flex flex-col gap-2">
-        {!onClose && !inFrame && <BackButton fallbackHref={`/dashboard/projects/${projectId}/board`} label="กลับ" />}
+        {!onClose && !inFrame && (
+          <div data-tour="plot-back" className="w-fit">
+            <BackButton fallbackHref={`/dashboard/projects/${projectId}/board`} label="กลับ" />
+          </div>
+        )}
         {!onClose && (
           <Breadcrumb
             items={[
@@ -390,18 +397,18 @@ export default function PlotDetailPageClient({
             canEditConstruction && showConstructionTab ? (
               <>
                 {hubTabs && batchNeighbors.prev && (
-                  <Link href={`/dashboard/projects/${projectId}/${batchNeighbors.prev.id}?tab=${tab}`} className="inline-flex items-center rounded-lg border border-slate-200 px-2 py-1 text-xs text-slate-600 hover:bg-slate-50" title={`แปลงก่อนหน้าในกลุ่ม: ${batchNeighbors.prev.name}`}>
+                  <Link href={`/dashboard/projects/${projectId}/${batchNeighbors.prev.id}?tab=${tab}`} data-tour="plot-nav" className="inline-flex items-center rounded-lg border border-slate-200 px-2 py-1 text-xs text-slate-600 hover:bg-slate-50" title={`แปลงก่อนหน้าในกลุ่ม: ${batchNeighbors.prev.name}`}>
                     <ChevronLeft className="h-4 w-4" aria-hidden /> {batchNeighbors.prev.name}
                   </Link>
                 )}
                 {hubTabs && batchNeighbors.next && (
-                  <Link href={`/dashboard/projects/${projectId}/${batchNeighbors.next.id}?tab=${tab}`} className="inline-flex items-center rounded-lg border border-slate-200 px-2 py-1 text-xs text-slate-600 hover:bg-slate-50" title={`แปลงถัดไปในกลุ่ม: ${batchNeighbors.next.name}`}>
+                  <Link href={`/dashboard/projects/${projectId}/${batchNeighbors.next.id}?tab=${tab}`} data-tour="plot-nav" className="inline-flex items-center rounded-lg border border-slate-200 px-2 py-1 text-xs text-slate-600 hover:bg-slate-50" title={`แปลงถัดไปในกลุ่ม: ${batchNeighbors.next.name}`}>
                     {batchNeighbors.next.name} <ChevronRight className="h-4 w-4" aria-hidden />
                   </Link>
                 )}
                 {quickLinks.map((link) =>
                   hubTabs && link.key !== 'withdraw' ? (
-                    <Button key={link.key} variant="secondary" size="sm" onClick={() => setFrame(link)}>
+                    <Button key={link.key} variant="secondary" size="sm" onClick={() => setFrame(link)} data-tour="plot-add">
                       <Plus className="h-3.5 w-3.5" aria-hidden /> {link.key === 'purchase' ? 'ขอซื้อวัสดุ' : link.label}
                     </Button>
                   ) : (
@@ -445,7 +452,7 @@ export default function PlotDetailPageClient({
             <Tile label={MONEY.material} value={baht(hubMaterial)} sub="เบิกจากสโตร์" />
           </div>
           {paidNotDone.length > 0 && (
-            <div className="flex flex-wrap items-start gap-2 rounded-xl bg-red-50 px-4 py-2.5 text-sm text-red-800 ring-1 ring-inset ring-red-200" role="alert">
+            <div className="flex flex-wrap items-start gap-2 rounded-xl bg-red-50 px-4 py-2.5 text-sm text-red-800 ring-1 ring-inset ring-red-200" role="alert" data-tour="plot-alert">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
               <span className="min-w-0 flex-1">
                 จ่ายครบแล้วแต่สถานะยังไม่เสร็จ {paidNotDone.length} งาน:{' '}
@@ -462,7 +469,7 @@ export default function PlotDetailPageClient({
         </>
       )}
 
-      <div className="flex gap-1 overflow-x-auto border-b border-slate-200" role="tablist" aria-label="หมวดข้อมูลแปลง">
+      <div className="flex gap-1 overflow-x-auto border-b border-slate-200" role="tablist" aria-label="หมวดข้อมูลแปลง" data-tour="plot-tabs">
         {TABS.map((t) => (
           <button
             key={t.key}

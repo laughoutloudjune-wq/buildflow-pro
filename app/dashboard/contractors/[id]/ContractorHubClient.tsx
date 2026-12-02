@@ -1,4 +1,5 @@
 'use client'
+import { useTour } from '@/components/tour/TourProvider'
 
 import { useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
@@ -24,6 +25,7 @@ const STATUS_LABEL: Record<string, string> = { pending: 'รอเริ่ม',
 const byName = (a: string, b: string) => a.localeCompare(b, 'th', { numeric: true })
 
 export default function ContractorHubClient({ hub, canPay }: { hub: ContractorHubData; canPay: boolean }) {
+  useTour('contractor')
   const { theme } = useDepartment()
   const hubModal = useHubModal()
   const [tab, setTab] = useUrlState<Tab>('tab', 'jobs', ['jobs', 'bills', 'dc', 'pay'] as const)
@@ -115,7 +117,7 @@ export default function ContractorHubClient({ hub, canPay }: { hub: ContractorHu
           canPay ? (
             <>
               <Button variant="secondary" size="sm" onClick={() => hubModal.open(`/dashboard/billing/request?contractorId=${hub.contractor.id}`, `เบิกงวด · ${hub.contractor.name}`, true)}>เบิกงวด</Button>
-              <Button size="sm" onClick={() => hubModal.open(payHref, `จ่ายเงิน · ${hub.contractor.name}`, true)}>จ่ายเงิน {toPay.length > 0 ? `(${toPay.length} ใบ)` : ''}</Button>
+              <Button size="sm" data-tour="contractor-pay" onClick={() => hubModal.open(payHref, `จ่ายเงิน · ${hub.contractor.name}`, true)}>จ่ายเงิน {toPay.length > 0 ? `(${toPay.length} ใบ)` : ''}</Button>
             </>
           ) : null
         }
@@ -132,7 +134,7 @@ export default function ContractorHubClient({ hub, canPay }: { hub: ContractorHu
         </div>
       )}
 
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-5" data-tour="contractor-tiles">
         <Tile label="มูลค่างานที่ถือ" value={baht(value)} sub={`${jobs.length} งาน`} />
         <Tile label={MONEY.paid} value={baht(billed)} sub={value > 0 ? `${pct((billed / value) * 100)} ของมูลค่า` : undefined} />
         <Tile label={MONEY.left} value={baht(Math.max(0, value - billed - pendingOnJobs))} sub={pendingOnJobs > 0 ? `ยังไม่นับ ${baht(pendingOnJobs)} ที่รอตรวจ` : undefined} />
@@ -142,7 +144,7 @@ export default function ContractorHubClient({ hub, canPay }: { hub: ContractorHu
 
       <div className="flex gap-1 border-b border-slate-200" role="tablist" aria-label="หมวดของผู้รับเหมา">
         {([['jobs', 'งานที่ถือ'], ['bills', 'ใบเบิกงานหลัก'], ['dc', 'งานเพิ่ม (DC)'], ['pay', 'การจ่ายเงิน & ประกัน']] as const).map(([key, label]) => (
-          <button key={key} type="button" role="tab" aria-selected={tab === key} onClick={() => setTab(key)} className={`border-b-2 px-3 py-2.5 text-sm font-medium transition ${tab === key ? theme.tab : 'border-transparent text-slate-500 hover:text-slate-800'}`}>
+          <button key={key} type="button" role="tab" data-tour={`contractor-tab-${key}`} aria-selected={tab === key} onClick={() => setTab(key)} className={`border-b-2 px-3 py-2.5 text-sm font-medium transition ${tab === key ? theme.tab : 'border-transparent text-slate-500 hover:text-slate-800'}`}>
             {label}
           </button>
         ))}

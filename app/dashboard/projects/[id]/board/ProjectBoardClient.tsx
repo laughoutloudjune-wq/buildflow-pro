@@ -1,4 +1,5 @@
 'use client'
+import { useTour } from '@/components/tour/TourProvider'
 
 import { useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
@@ -70,6 +71,7 @@ export default function ProjectBoardClient({
   canBilling: boolean
   error: string | null
 }) {
+  useTour('board')
   const router = useRouter()
   const { theme } = useDepartment()
   const [tab, setTab] = useUrlState<Tab>('tab', 'plots', ['plots', 'boq', 'bills', 'dc', 'matcost'] as const)
@@ -212,7 +214,7 @@ export default function ProjectBoardClient({
       {error && <NoticeBanner tone="error" message={error} />}
 
       {canSeeLabor && totals && (
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-5" data-tour="board-tiles">
           <Tile label={MONEY.contract} value={baht(contract)} />
           <Tile label={MONEY.paid} value={baht(paid)} sub={contract ? `${pct(((paid || 0) / contract) * 100)} ของสัญญา` : undefined} />
           <Tile label={MONEY.left} value={baht(left)} />
@@ -229,7 +231,7 @@ export default function ProjectBoardClient({
 
       <div className="flex gap-1 border-b border-slate-200" role="tablist" aria-label="หมวดของโครงการ">
         {tabs.filter((t) => t.show).map((t) => (
-          <button key={t.key} type="button" role="tab" aria-selected={tab === t.key} onClick={() => setTab(t.key)} className={`border-b-2 px-3 py-2.5 text-sm font-medium transition ${tab === t.key ? theme.tab : 'border-transparent text-slate-500 hover:text-slate-800'}`}>
+          <button key={t.key} type="button" role="tab" data-tour={`board-tab-${t.key}`} aria-selected={tab === t.key} onClick={() => setTab(t.key)} className={`border-b-2 px-3 py-2.5 text-sm font-medium transition ${tab === t.key ? theme.tab : 'border-transparent text-slate-500 hover:text-slate-800'}`}>
             {t.label}
           </button>
         ))}
@@ -255,7 +257,7 @@ export default function ProjectBoardClient({
       {tab === 'plots' && (
         <>
           <div className="relative">
-            <label className="relative block">
+            <label className="relative block" data-tour="board-search">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" aria-hidden />
               <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="ค้นหาเลขแปลง ชื่อกลุ่ม หรือชื่อช่าง เช่น 103, 103-107, สำราญ" className="w-full pl-9" aria-label="ค้นหา" />
             </label>
@@ -276,7 +278,7 @@ export default function ProjectBoardClient({
           </div>
 
           {canSeeLabor && (
-            <Card className="p-4">
+            <Card className="p-4" data-tour="board-attention">
               <h3 className="mb-2 text-sm font-semibold text-slate-800">ต้องดู {summary.length > 0 ? `(${attention.length} แปลง-เรื่อง)` : ''}</h3>
               {summary.length === 0 ? (
                 <p className="text-sm text-emerald-700">ไม่มีแปลงที่ต้องดู</p>
@@ -331,7 +333,7 @@ export default function ProjectBoardClient({
             </Card>
           )}
 
-          <div className="flex flex-wrap items-center gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2 text-xs" data-tour="board-sort">
             <span className="text-slate-500">เรียงตาม</span>
             {([['plot', 'เลขแปลง'], ['attention', 'ต้องดูก่อน'], ['paid', 'จ่ายแล้ว %']] as const).map(([key, label]) => (
               <button key={key} type="button" aria-pressed={sort === key} onClick={() => setSort(key)} className={`rounded-full border px-3 py-1 ${sort === key ? 'border-indigo-300 bg-indigo-50 font-medium text-indigo-700' : 'border-slate-200 text-slate-600 hover:bg-slate-50'}`}>
@@ -347,7 +349,7 @@ export default function ProjectBoardClient({
               <Card key={g.id || '~none'} className="overflow-hidden p-0">
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-slate-50 px-4 py-2">
                   {g.id ? (
-                    <Link href={`/dashboard/projects/${projectId}/groups/${g.id}`} onClick={hubClick(`/dashboard/projects/${projectId}/groups/${g.id}`, `กลุ่ม ${g.name || ''}`)} className="text-sm font-semibold text-indigo-700 hover:underline">
+                    <Link href={`/dashboard/projects/${projectId}/groups/${g.id}`} onClick={hubClick(`/dashboard/projects/${projectId}/groups/${g.id}`, `กลุ่ม ${g.name || ''}`)} data-tour="board-group" className="text-sm font-semibold text-indigo-700 hover:underline">
                       {g.name || 'กลุ่ม'} ›
                     </Link>
                   ) : (
@@ -377,7 +379,7 @@ export default function ProjectBoardClient({
                       const done = r.actualPercent == null ? null : Math.min(100, r.actualPercent)
                       const paidTick = r.paidPercent == null ? null : Math.min(100, r.paidPercent)
                       return (
-                        <tr key={r.plotId} onClick={() => hubModal.open(`/dashboard/projects/${projectId}/${r.plotId}`, `แปลง ${r.plotName}`)} className="cursor-pointer border-t border-slate-100 hover:bg-slate-50" title={flags.map((f) => f.text).join(' · ') || undefined}>
+                        <tr key={r.plotId} data-tour="board-row" onClick={() => hubModal.open(`/dashboard/projects/${projectId}/${r.plotId}`, `แปลง ${r.plotName}`)} className="cursor-pointer border-t border-slate-100 hover:bg-slate-50" title={flags.map((f) => f.text).join(' · ') || undefined}>
                           <td className="font-semibold text-indigo-700">{r.plotName}</td>
                           <td className="truncate text-xs text-slate-600 max-sm:hidden">{r.houseModel || '—'}</td>
                           <td>

@@ -1,4 +1,5 @@
 'use client'
+import { useTour } from '@/components/tour/TourProvider'
 
 import { Suspense, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
@@ -42,6 +43,7 @@ export default function BillsInboxClient(props: { projects: { id: string; name: 
 }
 
 function Inbox({ projects, contractors, canCreate }: { projects: { id: string; name: string }[]; contractors: { id: string; name: string }[]; canCreate: boolean }) {
+  useTour('bills')
   const { theme } = useDepartment()
   const [tab, setTab] = useUrlState<Tab>('tab', 'review', ['review', 'pay', 'paid', 'returned', 'all'] as const)
   const [kind, setKind] = useUrlState<Kind>('kind', 'all', ['all', 'main', 'dc'] as const)
@@ -106,14 +108,14 @@ function Inbox({ projects, contractors, canCreate }: { projects: { id: string; n
       )}
 
       <div className="flex flex-wrap items-end justify-between gap-2 border-b border-slate-200">
-        <div className="flex gap-1" role="tablist" aria-label="สถานะใบเบิก">
+        <div className="flex gap-1" role="tablist" aria-label="สถานะใบเบิก" data-tour="bills-tabs">
           {TABS.map((t) => (
-            <button key={t.key} type="button" role="tab" aria-selected={tab === t.key} onClick={() => setTab(t.key)} className={`-mb-px border-b-2 px-4 py-2.5 text-sm font-semibold transition ${tab === t.key ? theme.tab : 'border-transparent text-slate-500 hover:text-slate-700'}`}>
+            <button key={t.key} type="button" role="tab" data-tour={`bills-tab-${t.key}`} aria-selected={tab === t.key} onClick={() => setTab(t.key)} className={`-mb-px border-b-2 px-4 py-2.5 text-sm font-semibold transition ${tab === t.key ? theme.tab : 'border-transparent text-slate-500 hover:text-slate-700'}`}>
               {t.label}
             </button>
           ))}
         </div>
-        <div className="mb-2 flex items-center gap-1.5" role="group" aria-label="ประเภทใบเบิก">
+        <div className="mb-2 flex items-center gap-1.5" role="group" aria-label="ประเภทใบเบิก" data-tour="bills-kind">
           {([['all', 'ทั้งหมด'], ['main', 'งานหลัก'], ['dc', 'งานเพิ่ม (DC)']] as const).map(([k, label]) => (
             <button key={k} type="button" aria-pressed={kind === k} onClick={() => setKind(k)} className={`rounded-full border px-3 py-1 text-xs ${kind === k ? 'border-indigo-300 bg-indigo-50 font-medium text-indigo-700' : 'border-slate-200 text-slate-600 hover:bg-slate-50'}`}>
               {label}
@@ -134,7 +136,7 @@ function Inbox({ projects, contractors, canCreate }: { projects: { id: string; n
             ]}
             onReset={() => setFilters({})}
           >
-            <input type="month" aria-label="เดือนของบิล" value={filters.month || ''} onChange={(e) => setFilters((p) => ({ ...p, month: e.target.value || undefined }))} />
+            <input type="month" data-tour="bills-filters" aria-label="เดือนของบิล" value={filters.month || ''} onChange={(e) => setFilters((p) => ({ ...p, month: e.target.value || undefined }))} />
             <select aria-label="โครงการ" className="min-w-[10rem]" value={filters.projectId || ''} onChange={(e) => setFilters((p) => ({ ...p, projectId: e.target.value || undefined }))}>
               <option value="">ทุกโครงการ</option>
               {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}

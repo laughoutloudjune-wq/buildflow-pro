@@ -155,7 +155,7 @@ export default function BillsPanel({
               {visible.map((b) => {
                 const st = billStage(b)
                 return (
-                  <tr key={b.id} onClick={() => (st === 'review' && canReview ? setReviewId(b.id) : setViewId(b.id))} className="cursor-pointer border-t border-slate-100 align-top hover:bg-slate-50">
+                  <tr key={b.id} data-tour="bills-row" onClick={() => (st === 'review' && canReview ? setReviewId(b.id) : setViewId(b.id))} className="cursor-pointer border-t border-slate-100 align-top hover:bg-slate-50">
                     <td className="whitespace-nowrap text-xs text-slate-600">{fmtDateTime(b.createdAt)}</td>
                     <td className="font-medium text-indigo-700">#{b.docNo}</td>
                     {showContractor && <td className="truncate" title={b.contractorName}>{b.contractorName || '-'}</td>}

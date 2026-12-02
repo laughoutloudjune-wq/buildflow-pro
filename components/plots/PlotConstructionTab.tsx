@@ -311,7 +311,7 @@ export default function PlotConstructionTab({
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
               {onOpenJob ? (
-                <button type="button" onClick={() => onOpenJob(job.id)} className="min-w-0 text-left text-sm text-slate-800 hover:text-indigo-700 hover:underline" title="ดูรายละเอียดงาน ใบเบิก และแก้ไข">
+                <button type="button" onClick={() => onOpenJob(job.id)} data-tour="plot-job" className="min-w-0 text-left text-sm text-slate-800 hover:text-indigo-700 hover:underline" title="ดูรายละเอียดงาน ใบเบิก และแก้ไข">
                   {job.itemName}
                 </button>
               ) : (

@@ -1,4 +1,5 @@
 'use client'
+import { useTour } from '@/components/tour/TourProvider'
 
 import { useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
@@ -39,6 +40,7 @@ const CELL_SYMBOL: Record<Cell, { ch: string; cls: string; label: string }> = {
 }
 
 export default function GroupHubClient({ hub, board, canSeeLabor, canBoq, canReview }: { hub: GroupHubData; board: Board | null; canSeeLabor: boolean; canBoq: boolean; canReview: boolean }) {
+  useTour('group')
     const plotModal = useHubModal()
     const issue = useJobIssue({ projectId: hub.group.projectId, canEdit: canSeeLabor, canReview })
   const { theme } = useDepartment()
@@ -125,7 +127,7 @@ export default function GroupHubClient({ hub, board, canSeeLabor, canBoq, canRev
       />
 
       {/* Scope chips: the same tab, for the whole batch or one plot. */}
-      <div className="flex flex-wrap items-center gap-1.5">
+      <div className="flex flex-wrap items-center gap-1.5" data-tour="group-scope">
         <span className="text-xs text-slate-500">ดูของ</span>
         {[{ id: '', name: 'ทั้งกลุ่ม' }, ...hub.plots].map((p) => (
           <button key={p.id || 'all'} type="button" aria-pressed={plotChip === p.id} onClick={() => setPlotChip(p.id)} className={`rounded-full border px-3 py-1 text-xs ${plotChip === p.id ? 'border-indigo-300 bg-indigo-50 font-medium text-indigo-700' : 'border-slate-200 text-slate-600 hover:bg-slate-50'}`}>
@@ -156,9 +158,9 @@ export default function GroupHubClient({ hub, board, canSeeLabor, canBoq, canRev
         </div>
       )}
 
-      <div className="flex gap-1 overflow-x-auto border-b border-slate-200" role="tablist" aria-label="หมวดของกลุ่ม">
+      <div className="flex gap-1 overflow-x-auto border-b border-slate-200" role="tablist" aria-label="หมวดของกลุ่ม" data-tour="group-tabs">
         {tabs.filter((t) => t.show).map((t) => (
-          <button key={t.key} type="button" role="tab" aria-selected={tab === t.key} onClick={() => setTab(t.key)} className={`shrink-0 border-b-2 px-3 py-2.5 text-sm font-medium transition ${tab === t.key ? theme.tab : 'border-transparent text-slate-500 hover:text-slate-800'}`}>
+          <button key={t.key} type="button" role="tab" data-tour={`group-tab-${t.key}`} aria-selected={tab === t.key} onClick={() => setTab(t.key)} className={`shrink-0 border-b-2 px-3 py-2.5 text-sm font-medium transition ${tab === t.key ? theme.tab : 'border-transparent text-slate-500 hover:text-slate-800'}`}>
             {t.label}
           </button>
         ))}
