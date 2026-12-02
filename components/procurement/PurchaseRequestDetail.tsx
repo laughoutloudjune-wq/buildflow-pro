@@ -238,6 +238,9 @@ export default function PurchaseRequestDetail({
   // initializer runs exactly once per mount, which is an input it can track.
   const [now] = useState(() => Date.now())
   const [flagFilter, setFlagFilter] = useState<RequestLineFlag | null>(null)
+  // While some lines still need ordering, lines that already have a PO are
+  // tucked away so only what is left to order shows. "แสดงทั้งหมด" brings them back.
+  const [showOrdered, setShowOrdered] = useState(false)
   const [boqCheck, setBoqCheck] = useState<Awaited<ReturnType<typeof getBoqCheckForPurchaseRequest>> | null>(null)
 
   const [conversions, setConversions] = useState<UnitConversions>({})
@@ -346,6 +349,10 @@ export default function PurchaseRequestDetail({
     })
   }
 
+  const allItems = request.purchase_request_items || []
+  const orderedCount = allItems.filter((i) => i.line_status === 'ordered' || i.line_status === 'arrived').length
+  const openCount = allItems.filter((i) => i.line_status === 'open').length
+  const hideOrdered = openCount > 0 && !showOrdered && !flagFilter
   const canChangeLines = request.status === 'approved' || request.status === 'ordered'
 
   return (
@@ -429,6 +436,15 @@ export default function PurchaseRequestDetail({
       <div className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-semibold text-slate-700">รายการวัสดุ</h3>
+          {orderedCount > 0 && openCount > 0 && !flagFilter && (
+            <button
+              type="button"
+              onClick={() => setShowOrdered((v) => !v)}
+              className="text-xs font-medium text-indigo-600 hover:text-indigo-800"
+            >
+              {showOrdered ? 'ซ่อนรายการที่มี PO แล้ว' : `มี PO แล้ว ${orderedCount} รายการถูกซ่อนไว้ · แสดงทั้งหมด`}
+            </button>
+          )}
           {canChangeLines && (request.status === 'approved' || request.status === 'ordered') && (() => {
             const ids = (request.purchase_request_items || [])
               .filter((i) => i.line_status === 'closed')
@@ -447,6 +463,7 @@ export default function PurchaseRequestDetail({
         </div>
         {(request.purchase_request_items || [])
           .filter((item) => !flagFilter || lineHasFlag(compareRequestLine(request, item, now), flagFilter))
+          .filter((item) => !hideOrdered || !(item.line_status === 'ordered' || item.line_status === 'arrived'))
           .map((item) => {
             const closed = closedState(request, item)
             const settlements = item.purchase_request_item_settlements || []
