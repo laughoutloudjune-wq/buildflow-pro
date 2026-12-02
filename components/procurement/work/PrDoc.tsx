@@ -39,6 +39,9 @@ export default function PrDoc({ id, ctx }: { id: string; ctx: DocCtx }) {
   const [editing, setEditing] = useState(false)
   const [settleFor, setSettleFor] = useState<string | null>(null)
   const [linking, setLinking] = useState(false)
+  // While some lines still need ordering, lines that already carry a PO number
+  // are tucked away; the link above the table brings them back.
+  const [showOrdered, setShowOrdered] = useState(false)
   const [overNames, setOverNames] = useState<string[]>([])
   const [lastBought, setLastBought] = useState<Map<string, { shop: string; price: number; unit: string }>>(new Map())
 
@@ -92,6 +95,14 @@ export default function PrDoc({ id, ctx }: { id: string; ctx: DocCtx }) {
   const now = nowOf({ type: 'PR', id }, ctx.ix, ctx.today)
   const chain = buildChain({ type: 'PR', id }, ctx.ix)
   const items = request.purchase_request_items || []
+  const hasPoNumber = (item: (typeof items)[number]) =>
+    item.line_status === 'ordered' ||
+    item.line_status === 'arrived' ||
+    (item.fulfillment?.links || []).some((l) => !l.cancelled) ||
+    (item.purchase_request_po_links || []).some((l) => l.purchase_order_items?.purchase_orders?.status !== 'cancelled' && l.purchase_order_items?.purchase_orders?.id)
+  const coveredCount = items.filter(hasPoNumber).length
+  const hideCovered = open.length > 0 && request.status !== 'pending_review' && !showOrdered
+  const shownItems = hideCovered ? items.filter((i) => !hasPoNumber(i)) : items
   const isPendingReview = request.status === 'pending_review'
   // Fully ordered and waiting: the main button receives goods on the order that is still open.
   const waitingOrder = request.status !== 'pending_review' && open.length === 0
@@ -230,6 +241,16 @@ export default function PrDoc({ id, ctx }: { id: string; ctx: DocCtx }) {
         )}
         {request.note && <p className="text-sm text-slate-600">หมายเหตุ: {request.note}</p>}
 
+        {open.length > 0 && !isPendingReview && coveredCount > 0 && (
+          <button
+            type="button"
+            onClick={() => setShowOrdered((v) => !v)}
+            className="text-xs font-medium text-indigo-600 hover:text-indigo-800"
+          >
+            {showOrdered ? 'ซ่อนรายการที่มี PO แล้ว' : `มี PO แล้ว ${coveredCount} รายการถูกซ่อนไว้ · แสดงทั้งหมด`}
+          </button>
+        )}
+
         <DocTable>
           <thead>
             <tr>
@@ -243,7 +264,7 @@ export default function PrDoc({ id, ctx }: { id: string; ctx: DocCtx }) {
             </tr>
           </thead>
           <tbody>
-            {items.map((item) => {
+            {shownItems.map((item) => {
               const word = requestLineWord(request, item)
               const f = item.fulfillment
               const poLinks = new Map<string, string>()
