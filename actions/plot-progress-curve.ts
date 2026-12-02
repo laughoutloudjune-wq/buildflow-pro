@@ -1,5 +1,6 @@
 'use server'
 
+import { compareBillingChrono } from '@/lib/billing'
 import { createClient } from '@/lib/supabase/server'
 import { requireModuleAccess } from '@/lib/auth/route-access'
 
@@ -143,11 +144,7 @@ export async function getPlotProgressCurve(plotId: string): Promise<PlotProgress
   })
 
   const billings = (billingsRes.data || []) as unknown as CurveBilling[]
-  const sortedBillings = [...billings].sort((a, b) => {
-    const da = a.billing_date || a.created_at
-    const db = b.billing_date || b.created_at
-    return new Date(da).getTime() - new Date(db).getTime()
-  })
+  const sortedBillings = [...billings].sort(compareBillingChrono)
 
   const jobProgress = new Map<string, number>()
   let cumulativeCost = 0

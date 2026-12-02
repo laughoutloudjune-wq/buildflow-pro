@@ -1,4 +1,4 @@
-import type { Browser } from 'puppeteer-core'
+import type { Browser, Page } from 'puppeteer-core'
 
 // A4 in CSS pixels at the 96px/inch that Chromium's print layout uses
 // (8.27in x 11.69in). This must match the print width exactly: page.pdf()
@@ -53,7 +53,13 @@ async function launchBrowser(): Promise<Browser> {
   // against a separately-versioned copy of the same lib - cast rather than
   // fight the two nominally-distinct-but-identical types.
   const { default: puppeteer } = await import('puppeteer')
-  const browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox', '--disable-setuid-sandbox'] })
+  // --font-render-hinting=none (which @sparticuz/chromium also sets) keeps
+  // on-screen text metrics identical to print, so a paginated document's
+  // measured pages are exactly the pages that get printed.
+  const browser = await puppeteer.launch({
+    headless: true,
+    args: ['--no-sandbox', '--disable-setuid-sandbox', '--font-render-hinting=none'],
+  })
   return browser as unknown as Browser
 }
 
@@ -150,6 +156,45 @@ export async function renderPrintable(html: string, format: 'pdf' | 'png') {
   }
 }
 
+// Pagination of even a 60-row document takes well under a second; this only
+// bounds a document whose script somehow never reports back.
+const PAGINATION_TIMEOUT_MS = 10000
+
+// Chromium can't reliably capture an image taller than ~16k device pixels
+// (its maximum texture size). A long paginated document lowers the preview's
+// sharpness instead of being cut off.
+const MAX_PNG_DEVICE_PX = 16000
+
+type Pagination = 'none' | 'done' | 'failed'
+
+/** Documents built on lib/pdf/paginate.ts (html[data-paginate]) lay out
+ * their own A4 sheets in the page right after it loads; this waits for that
+ * to finish. 'none' for every other document. */
+async function waitForPagination(page: Page): Promise<Pagination> {
+  const optedIn = await page.evaluate(() => document.documentElement.hasAttribute('data-paginate'))
+  if (!optedIn) return 'none'
+  try {
+    await page.waitForFunction(() => document.documentElement.hasAttribute('data-paginated'), {
+      timeout: PAGINATION_TIMEOUT_MS,
+    })
+  } catch {
+    console.error('[renderPrintable] document did not finish paginating in time')
+    return 'failed'
+  }
+  const state = await page.evaluate(() => document.documentElement.getAttribute('data-paginated'))
+  if (state !== 'done') {
+    console.error('[renderPrintable] document failed to paginate:', state)
+    return 'failed'
+  }
+  return 'done'
+}
+
+/** The same document with its self-pagination switched off: one continuous
+ * page, printed the way every document was before pagination existed. */
+function withoutPagination(html: string): string {
+  return html.replace(/(<html\b[^>]*?)\sdata-paginate\b/, '$1')
+}
+
 async function renderWith(browser: Browser, html: string, format: 'pdf' | 'png') {
   // Only the page is closed here, never the browser - closing the browser is
   // what this pooling exists to avoid.
@@ -163,6 +208,32 @@ async function renderWith(browser: Browser, html: string, format: 'pdf' | 'png')
     // because both are generated from this same HTML.
     await page.setViewport({ width: A4_WIDTH_PX, height: A4_HEIGHT_PX, deviceScaleFactor: PNG_SCALE })
     await page.setContent(html, { waitUntil: 'load' })
+
+    let pagination = await waitForPagination(page)
+    if (pagination === 'failed') {
+      // Never leave a document unprintable: fall back to one continuous page.
+      await page.setContent(withoutPagination(html), { waitUntil: 'load' })
+      pagination = 'none'
+    }
+
+    if (pagination === 'done') {
+      // The document is already exactly its A4 sheets, each with its own
+      // page number: print them edge to edge with no footer template, and
+      // show every one of them in the preview image.
+      if (format === 'png') {
+        const height = await page.evaluate(() => Math.ceil(document.documentElement.scrollHeight))
+        const scale = Math.min(PNG_SCALE, MAX_PNG_DEVICE_PX / height)
+        await page.setViewport({ width: A4_WIDTH_PX, height, deviceScaleFactor: scale })
+        const pngBuffer = await page.screenshot({ type: 'png' })
+        return Buffer.from(pngBuffer)
+      }
+      const pdfBuffer = await page.pdf({
+        printBackground: true,
+        preferCSSPageSize: true,
+        margin: { top: '0', bottom: '0', left: '0', right: '0' },
+      })
+      return Buffer.from(pdfBuffer)
+    }
 
     if (format === 'png') {
       // A single tall image rather than paginated pages: this is the copy

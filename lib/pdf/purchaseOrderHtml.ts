@@ -5,6 +5,7 @@ import type { PurchaseOrder, PurchaseOrderItem } from '@/lib/types/procurement'
 import { allocationRows } from '@/lib/procurement/allocations'
 import type { SignatureSlot } from '@/lib/types/signatures'
 import { isBoqCheckLineOver, type BoqCheckLine, type BoqCheckOverride } from '@/lib/procurement/boqControl'
+import { PAGINATE_CSS, PAGINATE_SCRIPT } from '@/lib/pdf/paginate'
 
 // Fonts are embedded as base64 data URIs rather than linked - Puppeteer's
 // headless page has no guarantee of network access to either a third-party
@@ -110,7 +111,9 @@ function allocationBreakdown(item: PurchaseOrderItem): string {
   const rows = allocationRows(item.purchase_order_item_allocations)
   if (rows.length === 0) return ''
   const unit = esc(item.unit || item.material_types?.unit)
-  return `<div class="item-alloc">${rows
+  // data-pg-lines: the one part of a row that may continue onto the next
+  // page, should a line ever draw on more requests than fit on one sheet.
+  return `<div class="item-alloc" data-pg-lines>${rows
     .map(
       (r) =>
         `<div class="alloc-row"><span>PR-${r.prNo ?? '?'}${r.plotLabel ? ` · ${esc(r.plotLabel)}` : ''}</span><span>${qty(r.quantity)} ${unit}</span></div>`
@@ -145,11 +148,14 @@ function boqCheckBlock(boqCheck: PurchaseOrderBoqCheck | null | undefined, outsi
   const overLines = boqCheck.lines.filter(isBoqCheckLineOver)
   if (overLines.length === 0) return ''
 
+  // One <tbody> per material: its figures row and its approval row are one
+  // unit for pagination, so a page break never separates the two.
   const rows = overLines
     .map((line) => {
       const override = overrideByMaterial.get(line.materialTypeId)
       const diff = line.totalAfter - line.plannedQty
       return `
+        <tbody>
         <tr>
           <td>${esc(line.materialName)}</td>
           <td class="right nowrap">${qty(line.plannedQty)} ${esc(line.unit)}</td>
@@ -166,16 +172,19 @@ function boqCheckBlock(boqCheck: PurchaseOrderBoqCheck | null | undefined, outsi
                 : `<span style="color:#dc2626;">ยังไม่มีการอนุมัติเกิน BOQ</span>`
             }
           </td>
-        </tr>`
+        </tr>
+        </tbody>`
     })
     .join('')
 
+  // data-pg-container: continues on the next page with its title and header
+  // row repeated, like the items table.
   return `
-    <div class="table-card" style="border-left: 2.5px solid #dc2626;">
+    <div class="table-card" style="border-left: 2.5px solid #dc2626;" data-pg-container>
       <div style="padding:8px 10px 0; font-size:9px; font-weight:700; color:#dc2626; text-transform:uppercase;">
         เกิน BOQ ${overLines.length} รายการ (${esc(boqCheck.scopeLabel)})
       </div>
-      <table>
+      <table data-pg-units>
         <thead>
           <tr>
             <th>วัสดุ</th>
@@ -186,7 +195,7 @@ function boqCheckBlock(boqCheck: PurchaseOrderBoqCheck | null | undefined, outsi
             <th class="right">เกิน</th>
           </tr>
         </thead>
-        <tbody>${rows}</tbody>
+        ${rows}
       </table>
     </div>`
 }
@@ -213,24 +222,30 @@ export function buildPurchaseOrderHtml(
       const net = gross - (item.discount_amount || 0)
       const discountNote =
         item.discount_amount > 0
-          ? `<div class="item-discount">ส่วนลด ${
+          ? `<div class="item-discount" data-pg-first>ส่วนลด ${
               item.discount_type === 'percent' ? `${item.discount_value}%` : ''
             } -${money(item.discount_amount)}</div>`
           : ''
+      // Each row is one unbreakable unit when the PO runs over several pages.
+      // data-pg-first / data-pg-cont-only only matter in the extreme case of
+      // a row taller than a whole page (an internal copy whose line draws on
+      // dozens of requests): its request list then continues on the next
+      // page as "(ต่อ)", without repeating the figures.
+      const allocations = options.showAllocations ? allocationBreakdown(item) : ''
       return `
-        <tr>
-          <td class="idx">${index + 1}</td>
+        <tr${allocations ? ' data-pg-split' : ''}>
+          <td class="idx"><span data-pg-first>${index + 1}</span></td>
           <td>
-            <div class="item-name">${esc(item.material_types?.name) || '-'}</div>
-            ${item.description ? `<div class="item-desc">${esc(item.description)}</div>` : ''}
+            <div class="item-name">${esc(item.material_types?.name) || '-'}<span data-pg-cont-only> (ต่อ)</span></div>
+            ${item.description ? `<div class="item-desc" data-pg-first>${esc(item.description)}</div>` : ''}
             ${discountNote}
-            ${options.showAllocations && item.purpose ? `<div class="item-desc">สำหรับ: ${esc(item.purpose)}</div>` : ''}
-            ${options.showAllocations ? allocationBreakdown(item) : ''}
+            ${options.showAllocations && item.purpose ? `<div class="item-desc" data-pg-first>สำหรับ: ${esc(item.purpose)}</div>` : ''}
+            ${allocations}
           </td>
-          <td class="right nowrap">${qty(item.quantity_ordered)}</td>
-          <td class="unit">${esc(item.unit || item.material_types?.unit) || '-'}</td>
-          <td class="right muted">${money(item.unit_price)}</td>
-          <td class="right bold">${money(net)}</td>
+          <td class="right nowrap"><span data-pg-first>${qty(item.quantity_ordered)}</span></td>
+          <td class="unit"><span data-pg-first>${esc(item.unit || item.material_types?.unit) || '-'}</span></td>
+          <td class="right muted"><span data-pg-first>${money(item.unit_price)}</span></td>
+          <td class="right bold"><span data-pg-first>${money(net)}</span></td>
         </tr>`
     })
     .join('')
@@ -262,8 +277,14 @@ export function buildPurchaseOrderHtml(
     ? `<div class="kv"><span class="muted">ยอดก่อนภาษี</span><span>${money(Number(order.total_amount) - Number(order.vat_amount))}</span></div>`
     : ''
 
+  // One <div> per line of the note so that a note longer than a whole page
+  // (never seen so far) can continue on the next one instead of being cut
+  // off. Each line keeps pre-wrap, so spacing typed into the note survives.
+  const noteLines = (order.note || '').replace(/\s+$/, '').split('\n')
   const noteBlock = order.note
-    ? `<div class="card notes"><div class="card-label">หมายเหตุ / เงื่อนไข</div><div class="notes-text">${esc(order.note)}</div></div>`
+    ? `<div class="card notes" data-pg-split><div class="card-label">หมายเหตุ / เงื่อนไข<span data-pg-cont-only> (ต่อ)</span></div><div class="notes-text" data-pg-lines>${noteLines
+        .map((line) => `<div>${esc(line) || '&nbsp;'}</div>`)
+        .join('')}</div></div>`
     : ''
 
   const stamp = STATUS_STAMP[order.status]
@@ -323,8 +344,11 @@ export function buildPurchaseOrderHtml(
     })
     .join('')
 
+  // data-paginate: the document lays itself out on A4 sheets before it is
+  // printed (lib/pdf/paginate.ts) - the full header on every page, rows and
+  // boxes never split, page numbers in the document's own font.
   return `<!DOCTYPE html>
-<html lang="th">
+<html lang="th" data-paginate>
 <head>
 <meta charset="utf-8" />
 <style>
@@ -360,15 +384,13 @@ export function buildPurchaseOrderHtml(
        lighter than main text, just each a bit bolder on its own. */
     -webkit-text-stroke: 0.3px currentColor;
   }
-  /* A4 at 96dpi is 1122.24px tall; the PDF route reserves 0.4in (38.4px) of
-     that for the footer template, leaving ~1084px of printable page - a few
-     px of safety margin below that so a PO that just barely fits doesn't
-     get tipped onto an accidental blank second page. Stretching .page to
-     that height and growing .table-card into the leftover space is what
-     pins the totals/signature block to the bottom of the page instead of
-     leaving a dead gap under a short item list. Has no effect once the
-     item list is naturally taller than one page - flex-grow only adds
-     space, it never forces the table shorter. */
+  /* One .page box per A4 sheet. lib/pdf/paginate.ts fills it with at most
+     1084px of content; the min-height keeps a short page full height, and the
+     strip below it holds the page number. Growing the items .table-card
+     ([data-pg-grow]) into the leftover height is what pins the
+     totals/signature block to the bottom of the last page instead of leaving
+     a dead gap under a short item list, and draws the table frame down to the
+     bottom of every page before it. */
   .page { padding: 0.42in 0.45in; display: flex; flex-direction: column; min-height: 1078px; }
 
   /* Header
@@ -435,7 +457,7 @@ export function buildPurchaseOrderHtml(
 
   /* Items table */
   table { width: 100%; border-collapse: collapse; }
-  .table-card { background: #fff; border-radius: 12px; border: 1px solid ${c.cardBorder}; overflow: hidden; margin-bottom: 10px; flex: 1 1 auto; }
+  .table-card { background: #fff; border-radius: 12px; border: 1px solid ${c.cardBorder}; overflow: hidden; margin-bottom: 10px; }
   thead tr { background: ${c.tableHead}; }
   th {
     text-align: left; padding: 7px 10px; font-size: 8px; font-weight: 700; color: ${c.muted};
@@ -485,10 +507,13 @@ export function buildPurchaseOrderHtml(
   .signature-label { font-size: 9.5px; font-weight: 700; }
   .signature-name { font-size: 8.5px; color: ${c.muted}; margin-top: 1px; min-height: 11px; }
   .signature-date { font-size: 8px; color: ${c.muted}; margin-top: 4px; }
+${PAGINATE_CSS}
 </style>
 </head>
 <body>
+  <div class="sheet" data-pg-source>
   <div class="page">
+    <div data-pg-top>
     <div class="header">
       <div class="company-block">
         ${logoBlock}
@@ -549,8 +574,10 @@ export function buildPurchaseOrderHtml(
            </div>`
         : ''
     }
+    </div>
 
-    <div class="table-card">
+    <div data-pg-flow>
+    <div class="table-card" data-pg-container data-pg-grow>
       <table>
         <thead>
           <tr>
@@ -562,13 +589,13 @@ export function buildPurchaseOrderHtml(
             <th class="right">จำนวนเงิน</th>
           </tr>
         </thead>
-        <tbody>${itemRows}</tbody>
+        <tbody data-pg-units>${itemRows}</tbody>
       </table>
     </div>
 
     ${options.showAllocations ? boqCheckBlock(boqCheck, order.outside_boq_reason) : ''}
 
-    <div class="bottom-row">
+    <div class="bottom-row" data-pg-keep-with-prev>
       <div class="words-card">
         <div class="card-label">จำนวนเงินรวมทั้งสิ้น (ตัวอักษร)</div>
         <div class="words-text">${esc(bahtText(order.total_amount))}</div>
@@ -586,7 +613,11 @@ export function buildPurchaseOrderHtml(
     ${noteBlock}
 
     <div class="signature-row">${signatureBoxes}</div>
+    </div>
   </div>
+  <div class="sheet-footer">หน้า <span data-pg-no>1</span> / <span data-pg-total>1</span></div>
+  </div>
+  <script>${PAGINATE_SCRIPT}</script>
 </body>
 </html>`
 }

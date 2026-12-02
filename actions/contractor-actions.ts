@@ -5,7 +5,7 @@ import { revalidatePath } from 'next/cache'
 import { normalizeAdjustmentsWithPlot } from '@/actions/_shared/billing-adjustments'
 import { derivePlotLabelFromJobs } from '@/actions/_shared/plot-maps'
 import { requireModuleAccess } from '@/lib/auth/route-access'
-import { computeActualPayout } from '@/lib/billing'
+import { compareBillingChrono, computeActualPayout } from '@/lib/billing'
 
 // ดึงรายชื่อผู้รับเหมาทั้งหมด (พร้อมชื่อประเภทช่าง)
 export async function getContractors() {
@@ -167,9 +167,9 @@ export async function getContractorApprovedHistory(contractorId: string) {
   // approved-history rows already contain its full progress trail: sort all
   // billing_jobs entries per job_assignment chronologically and take the
   // prior entry's progress_percent as the "from" value (0 if it's the first).
-  const jobEntries: Array<{ billId: string; jobId: string; jobAssignmentId: string | null; at: number; progress: number | null }> = []
+  const jobEntries: Array<{ billId: string; jobId: string; jobAssignmentId: string | null; at: Parameters<typeof compareBillingChrono>[0]; progress: number | null }> = []
   for (const bill of rows as any[]) {
-    const at = new Date(bill.billing_date || bill.created_at || 0).getTime()
+    const at = bill
     for (const job of bill.billing_jobs || []) {
       jobEntries.push({
         billId: bill.id,
@@ -189,7 +189,7 @@ export async function getContractorApprovedHistory(contractorId: string) {
   }
   const previousProgressByJobId = new Map<string, number>()
   for (const entries of entriesByAssignment.values()) {
-    entries.sort((a, b) => a.at - b.at)
+    entries.sort((a, b) => compareBillingChrono(a.at, b.at))
     let previous = 0
     for (const entry of entries) {
       previousProgressByJobId.set(entry.jobId, previous)
