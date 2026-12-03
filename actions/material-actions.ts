@@ -1,5 +1,6 @@
 'use server'
 
+import { buildUnitIndex, suggestUnit } from '@/lib/materials/unit-suggest'
 import { revalidatePath } from 'next/cache'
 import * as XLSX from 'xlsx'
 import { createClient } from '@/lib/supabase/server'
@@ -53,6 +54,79 @@ export async function getMaterialPickerOptions(): Promise<MaterialPickerOption[]
   return fetchAllRows<MaterialPickerOption>((from, to) =>
     supabase.from('material_types').select('id, name, unit, category').eq('is_active', true).order('name').range(from, to)
   )
+}
+
+/** How often each material was asked for or ordered before, for the "ขอบ่อย"
+ * shelf and ranking in the purchase request picker: PO lines count once,
+ * request lines twice (they are what foremen themselves pick). Reads only
+ * material ids - no prices, suppliers or quantities leave the server. */
+export async function getMaterialPopularity(): Promise<Record<number, number>> {
+  await requireModuleAccess(['materials', 'foreman', 'procurement'])
+  const supabase = await createClient()
+  const [poLines, requestLines] = await Promise.all([
+    fetchAllRows<{ material_type_id: number | null }>((from, to) =>
+      supabase.from('purchase_order_items').select('material_type_id').order('id').range(from, to)
+    ),
+    fetchAllRows<{ material_type_id: number | null }>((from, to) =>
+      supabase.from('purchase_request_items').select('material_type_id').order('id').range(from, to)
+    ),
+  ])
+  const counts: Record<number, number> = {}
+  for (const l of poLines) if (l.material_type_id) counts[l.material_type_id] = (counts[l.material_type_id] || 0) + 1
+  for (const l of requestLines) if (l.material_type_id) counts[l.material_type_id] = (counts[l.material_type_id] || 0) + 2
+  return counts
+}
+
+/** Photo per material id, for the picker. Separate from
+ * getMaterialPickerOptions so the picker keeps working (just without
+ * photos) if the image_url column isn't there yet. */
+export async function getMaterialImages(): Promise<Record<number, string>> {
+  await requireModuleAccess(['materials', 'foreman', 'procurement'])
+  const supabase = await createClient()
+  try {
+    const rows = await fetchAllRows<{ id: number; image_url: string | null }>((from, to) =>
+      supabase.from('material_types').select('id, image_url').not('image_url', 'is', null).order('id').range(from, to)
+    )
+    return Object.fromEntries(rows.filter((r) => r.image_url).map((r) => [r.id, r.image_url as string]))
+  } catch {
+    return {}
+  }
+}
+
+/** Upload a photo for one material and save its URL. The browser shrinks the
+ * picture first, so files are small; 3MB is only a safety cap. */
+export async function uploadMaterialImage(materialTypeId: number, formData: FormData): Promise<{ url: string } | { error: string }> {
+  try {
+    await requireAuthRole(['admin', 'pm'])
+    const supabase = await createClient()
+    const file = formData.get('file') as File | null
+    if (!file || file.size === 0) throw new Error('กรุณาเลือกรูป')
+    if (!file.type.startsWith('image/')) throw new Error('ไฟล์ต้องเป็นรูปภาพเท่านั้น')
+    if (file.size > 3 * 1024 * 1024) throw new Error('รูปต้องไม่เกิน 3MB')
+    const extension = file.type === 'image/png' ? 'png' : file.type === 'image/webp' ? 'webp' : 'jpg'
+    const filePath = `materials/${materialTypeId}-${Date.now()}.${extension}`
+    const { error: uploadError } = await supabase.storage.from('assets').upload(filePath, file, { contentType: file.type })
+    if (uploadError) throw new Error(`อัปโหลดไม่สำเร็จ: ${uploadError.message}`)
+    const { data } = supabase.storage.from('assets').getPublicUrl(filePath)
+    const { error } = await supabase.from('material_types').update({ image_url: data.publicUrl }).eq('id', materialTypeId)
+    if (error) throw new Error(error.message)
+    return { url: data.publicUrl }
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : 'อัปโหลดไม่สำเร็จ' }
+  }
+}
+
+/** Take a material's photo off (the file stays in storage; nothing is deleted). */
+export async function removeMaterialImage(materialTypeId: number): Promise<{ ok: true } | { error: string }> {
+  try {
+    await requireAuthRole(['admin', 'pm'])
+    const supabase = await createClient()
+    const { error } = await supabase.from('material_types').update({ image_url: null }).eq('id', materialTypeId)
+    if (error) throw new Error(error.message)
+    return { ok: true }
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : 'ลบรูปไม่สำเร็จ' }
+  }
 }
 
 /** Same rows as getMaterialTypes, trimmed to the columns the materials
@@ -552,10 +626,14 @@ export async function importMaterialTypes(
   // applies to a single unpaginated request - fetchAllRows pages past it,
   // otherwise a catalog over 1000 rows silently under-reports existing
   // names and the upsert can create a duplicate instead of updating.
-  const existingRows = await fetchAllRows<{ name: string }>((from, to) =>
-    supabase.from('material_types').select('name').order('id').range(from, to)
+  const existingRows = await fetchAllRows<{ name: string; unit: string | null }>((from, to) =>
+    supabase.from('material_types').select('name, unit').order('id').range(from, to)
   )
   const existingNames = new Set(existingRows.map((r) => r.name))
+  // A row imported without a unit gets one suggested from look-alike materials
+  // already in the catalog; failing that it keeps the placeholder and learns
+  // its unit the first time it is ordered.
+  const unitIndex = buildUnitIndex(existingRows)
 
   const CHUNK_SIZE = 200
   let inserted = 0
@@ -575,7 +653,7 @@ export async function importMaterialTypes(
       const { error } = await supabase.from('material_types').upsert(
         toUpsert.map((r) => ({
           name: r.name,
-          unit: r.unit.trim() || 'unit',
+          unit: r.unit.trim() || suggestUnit(r.name, unitIndex)?.unit || 'unit',
           category: r.category.trim() || null,
           current_price: Math.max(0, Number(r.price) || 0),
           price_updated_at: new Date().toISOString(),

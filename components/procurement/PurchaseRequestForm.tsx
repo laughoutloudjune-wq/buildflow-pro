@@ -15,10 +15,12 @@ import { getBoqRemainingForRequest, type BoqRemainingRow } from '@/actions/procu
 import { getUnitConversions } from '@/actions/procurement/unit-conversions'
 import UnitConversionNote from '@/components/procurement/UnitConversionNote'
 import { toBaseQty, UNKNOWN_CONVERSION_LABEL, type UnitConversions } from '@/lib/procurement/units'
+import MaterialShop from '@/components/procurement/MaterialShop'
 import PurchasePurposePicker, { usePurchasePurpose, type PurchasePurpose } from '@/components/procurement/PurchasePurposePicker'
 
 type PlotScope = 'none' | 'plot' | 'group' | 'multi'
 const OTHER_UNIT = '__other__'
+const OTHER_JOB = '__other_job__'
 const fmt = (n: number) => n.toLocaleString('th-TH', { maximumFractionDigits: 2 })
 type Line = {
   material_type_id: number
@@ -33,6 +35,10 @@ type Line = {
   otherUnit: boolean
   note: string
   boq_id: string | null
+  /** What the line is for when no BOQ job fits (typed). Empty = not typed. */
+  purposeText: string
+  /** "อื่นๆ (พิมพ์เอง)" picked in the job box: the typed box is showing. */
+  purposeOther?: boolean
   /** "+ งาน / หมายเหตุ" clicked: show the job picker and note box. */
   extraOpen?: boolean
   /** This line's own material name, from its joined material_types row
@@ -110,6 +116,8 @@ function PurchaseRequestEditForm({
   // Plots only belong to a project purchase - a scope left over from before
   // switching purpose is ignored, not saved.
   const plotScope: PlotScope = purpose === 'project' ? plotScopeChoice : 'none'
+  // A plot request goes straight to the plot (not central stock), so each line says what it is for.
+  const askJob = purpose === 'project' && plotScope !== 'none'
 
   useEffect(() => {
     async function bootstrap() {
@@ -143,6 +151,8 @@ function PurchaseRequestEditForm({
             otherUnit: false,
             note: i.note || '',
             boq_id: i.boq_id,
+            purposeText: i.purpose || '',
+            purposeOther: !i.boq_id && !!i.purpose,
             material_name: i.material_types?.name || null,
           }))
         )
@@ -158,6 +168,7 @@ function PurchaseRequestEditForm({
               otherUnit: false,
               note: '',
               boq_id: null,
+              purposeText: '',
               material_name: mat?.name || null,
             }
           })
@@ -195,26 +206,6 @@ function PurchaseRequestEditForm({
       .finally(() => setIsPlotsLoading(false))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectId])
-
-  // Picking a material from the search box adds a row and moves the cursor to
-  // its quantity; Enter there returns to the search box for the next one.
-  function addMaterial(material: MaterialPickerOption) {
-    const index = lines.length
-    setLines((prev) => [
-      ...prev,
-      {
-        material_type_id: material.id,
-        quantity_requested: '',
-        unit: material.unit || '',
-        masterUnit: material.unit || '',
-        otherUnit: false,
-        note: '',
-        boq_id: null,
-        material_name: material.name,
-      },
-    ])
-    setTimeout(() => document.getElementById(`pr-qty-${index}`)?.focus(), 0)
-  }
 
   // The BOQ job picker's options: every job belonging to any plot currently
   // in scope's house model. Resolved the same way regardless of which of
@@ -278,6 +269,57 @@ function PurchaseRequestEditForm({
     }
   }, [materialIdsKey, conversionsRev])
 
+  // The shop's basket is the lines themselves: one entry per material (the
+  // first line for it, if a material appears twice for different jobs).
+  const [shopOpen, setShopOpen] = useState(false)
+  const basketQuantities = useMemo(() => {
+    const map = new Map<number, string>()
+    for (const l of lines) if (!map.has(l.material_type_id)) map.set(l.material_type_id, l.quantity_requested)
+    return map
+  }, [lines])
+  const basketUnits = useMemo(() => {
+    const map = new Map<number, string>()
+    for (const l of lines) if (!map.has(l.material_type_id)) map.set(l.material_type_id, l.unit)
+    return map
+  }, [lines])
+  const scopeLabel = useMemo(() => {
+    if (purpose !== 'project') return null
+    if (plotScope === 'group') return plotGroups.find((g) => g.id === plotGroupId)?.name || null
+    const names = resolvedPlotIds.map((id) => plots.find((p) => p.id === id)?.name).filter(Boolean) as string[]
+    if (names.length === 0) return null
+    const shown = names.slice(0, 4).join(', ')
+    return `แปลง ${shown}${names.length > 4 ? ` และอีก ${names.length - 4} แปลง` : ''}`
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [purpose, plotScope, plotGroupId, plotGroups, plots, resolvedPlotIds.join(',')])
+
+  function addFromShop(material: MaterialPickerOption) {
+    setLines((prev) => [
+      ...prev,
+      {
+        material_type_id: material.id,
+        quantity_requested: '1',
+        unit: material.unit || '',
+        masterUnit: material.unit || '',
+        otherUnit: false,
+        note: '',
+        boq_id: null,
+        purposeText: '',
+        material_name: material.name,
+      },
+    ])
+  }
+
+  function setShopQuantity(materialId: number, quantity: string) {
+    setLines((prev) => {
+      const at = prev.findIndex((l) => l.material_type_id === materialId)
+      if (at < 0) return prev
+      // 0 removes the item, like taking it out of a shopping basket; an
+      // empty box while typing keeps the item (the shop sends 0 on blur).
+      if (quantity !== '' && !(Number(quantity) > 0)) return prev.filter((_, i) => i !== at)
+      return prev.map((l, i) => (i === at ? { ...l, quantity_requested: quantity } : l))
+    })
+  }
+
   function updateLine(index: number, patch: Partial<Line>) {
     setLines((prev) => prev.map((l, i) => (i === index ? { ...l, ...patch } : l)))
   }
@@ -325,7 +367,10 @@ function PurchaseRequestEditForm({
         quantity_requested: Number(l.quantity_requested),
         unit: l.unit.trim() || null,
         note: l.note,
-        boq_id: l.boq_id,
+        // What the line is for only makes sense for a plot request; a
+        // central-store or overhead request skips it.
+        boq_id: askJob ? l.boq_id : null,
+        purpose: askJob && !l.boq_id ? l.purposeText.trim() || null : null,
       })),
     }
 
@@ -438,11 +483,11 @@ function PurchaseRequestEditForm({
               // is not in the active-only list: its own joined name is used.
               const lineName =
                 line.material_name || materials.find((m) => m.id === line.material_type_id)?.name || 'วัสดุที่ปิดใช้งานแล้ว'
-              const extraOpen = !!line.extraOpen || !!line.boq_id || line.note.trim() !== ''
+              const extraOpen = !!line.extraOpen || line.note.trim() !== ''
               return (
               <div key={i} className="rounded-lg border border-slate-200 p-2">
                 <div className="flex items-center gap-2">
-                  <div className="min-w-0 flex-1 truncate text-sm font-medium text-slate-800" title={lineName}>
+                  <div className="line-clamp-2 min-w-0 flex-1 break-words text-sm font-medium text-slate-800" title={lineName}>
                     {lineName}
                   </div>
                   <input
@@ -453,10 +498,8 @@ function PurchaseRequestEditForm({
                     value={line.quantity_requested}
                     onChange={(e) => updateLine(i, { quantity_requested: e.target.value })}
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault()
-                        document.getElementById('pr-material-search')?.focus()
-                      }
+                      // Enter must not submit the form from a quantity box.
+                      if (e.key === 'Enter') e.preventDefault()
                     }}
                     placeholder="จำนวน"
                     className="w-24"
@@ -511,35 +554,53 @@ function PurchaseRequestEditForm({
                     canSetConversion={createAction === createPurchaseRequest}
                   />
                 )}
+                {askJob && (
+                  <div className="mt-2">
+                    <div className="mb-1 text-xs text-slate-500">ใช้สำหรับงาน</div>
+                    {boqJobOptions.length > 0 ? (
+                      <SearchableSelect
+                        options={[...boqJobOptions.map((j) => ({ value: j.id, label: j.label })), { value: OTHER_JOB, label: 'อื่นๆ (พิมพ์เอง)' }]}
+                        value={line.boq_id || (line.purposeOther || line.purposeText ? OTHER_JOB : '')}
+                        onChange={(v) => {
+                          if (v === OTHER_JOB) updateLine(i, { boq_id: null, purposeOther: true })
+                          else updateLine(i, { boq_id: v || null, purposeOther: false, purposeText: '' })
+                        }}
+                        placeholder="เลือกงาน…"
+                      />
+                    ) : (
+                      <p className="text-xs text-slate-500">กำลังโหลดรายการงานของแปลง หรือพิมพ์ด้านล่างได้เลย</p>
+                    )}
+                    {(line.purposeOther || line.purposeText || boqJobOptions.length === 0) && !line.boq_id && (
+                      <input
+                        type="text"
+                        value={line.purposeText}
+                        onChange={(e) => updateLine(i, { purposeText: e.target.value, purposeOther: true })}
+                        placeholder="พิมพ์ว่าใช้ทำอะไร เช่น ซ่อมไม้แบบเสา"
+                        className="mt-2 w-full text-sm"
+                      />
+                    )}
+                    {!line.boq_id && !line.purposeText.trim() && (
+                      <p className="mt-1.5 rounded-lg bg-amber-50 px-2 py-1 text-xs text-amber-700">
+                        ยังไม่ได้ระบุว่าใช้ทำอะไร (ส่งใบขอได้ตามปกติ แต่ฝ่ายจัดซื้อจะไม่เห็นว่าใช้กับงานไหน)
+                      </p>
+                    )}
+                  </div>
+                )}
                 {extraOpen ? (
-                  <>
-                    <div className="mt-2">
-                      {boqJobOptions.length > 0 ? (
-                        <SearchableSelect
-                          options={boqJobOptions.map((j) => ({ value: j.id, label: j.label }))}
-                          value={line.boq_id || ''}
-                          onChange={(v) => updateLine(i, { boq_id: v || null })}
-                          placeholder="สำหรับงาน (ไม่ระบุก็ได้)"
-                        />
-                      ) : (
-                        <p className="text-xs text-slate-500">เลือกแปลงก่อน จึงจะระบุได้ว่าวัสดุนี้สำหรับงานใด (ไม่บังคับ)</p>
-                      )}
-                    </div>
-                    <input
-                      type="text"
-                      value={line.note}
-                      onChange={(e) => updateLine(i, { note: e.target.value })}
-                      placeholder="หมายเหตุสำหรับรายการนี้ (ถ้ามี)"
-                      className="mt-2 w-full text-sm"
-                    />
-                  </>
+                  <input
+                    type="text"
+                    value={line.note}
+                    onChange={(e) => updateLine(i, { note: e.target.value })}
+                    placeholder="หมายเหตุสำหรับรายการนี้ (ถ้ามี)"
+                    className="mt-2 w-full text-sm"
+                  />
                 ) : (
                   <button
                     type="button"
                     onClick={() => updateLine(i, { extraOpen: true })}
                     className="mt-1 text-xs font-medium text-indigo-600 hover:underline"
                   >
-                    + งาน / หมายเหตุ
+                    + หมายเหตุ
                   </button>
                 )}
               </div>
@@ -548,11 +609,38 @@ function PurchaseRequestEditForm({
           </div>
         )}
 
-        <MaterialSearch
+        {askJob && lines.length > 1 && (
+          <button
+            type="button"
+            className="mt-2 text-xs font-medium text-indigo-600 hover:underline"
+            onClick={() => setLines((prev) => prev.map((l) => ({ ...l, boq_id: prev[0].boq_id, purposeText: prev[0].purposeText, purposeOther: prev[0].purposeOther })))}
+          >
+            ใช้งานเดียวกันกับรายการแรกทั้งหมด
+          </button>
+        )}
+
+        {lines.length === 0 && (
+          <p className="mb-2 rounded-lg border border-dashed border-slate-200 py-4 text-center text-sm text-slate-500">
+            ยังไม่มีรายการ กด &quot;+ เพิ่มวัสดุ&quot; เพื่อเลือก
+          </p>
+        )}
+        <button
+          type="button"
+          onClick={() => setShopOpen(true)}
+          className={`flex w-full items-center justify-center gap-2 rounded-xl border-2 border-dashed border-indigo-300 bg-indigo-50 py-3 text-base font-semibold text-indigo-700 hover:border-indigo-500 ${lines.length > 0 ? 'mt-3' : ''}`}
+        >
+          <Plus className="h-4 w-4" /> เพิ่มวัสดุ
+        </button>
+        <MaterialShop
+          isOpen={shopOpen}
+          onClose={() => setShopOpen(false)}
           materials={materials}
           remainingByMaterial={remainingByMaterial}
-          hasLines={lines.length > 0}
-          onPick={addMaterial}
+          scopeLabel={scopeLabel}
+          quantities={basketQuantities}
+          units={basketUnits}
+          onAdd={addFromShop}
+          onSetQuantity={setShopQuantity}
         />
       </div>
 
@@ -615,99 +703,6 @@ function LineHints({
       )}
       {qty > 0 && base == null && line.unit.trim() !== '' && (
         <p className="mt-0.5 text-[11px] text-slate-500">{UNKNOWN_CONVERSION_LABEL}</p>
-      )}
-    </div>
-  )
-}
-
-/** The one way to add a material: a big search box under the list. Only
- * materials already in the catalog can be picked. */
-function MaterialSearch({
-  materials,
-  remainingByMaterial,
-  hasLines,
-  onPick,
-}: {
-  materials: MaterialPickerOption[]
-  remainingByMaterial: Map<number, BoqRemainingRow>
-  hasLines: boolean
-  onPick: (m: MaterialPickerOption) => void
-}) {
-  const [query, setQuery] = useState('')
-  const [open, setOpen] = useState(false)
-  const results = useMemo(() => {
-    const q = query.trim().toLowerCase()
-    const matched = q ? materials.filter((m) => m.name.toLowerCase().includes(q)) : materials
-    // Materials the BOQ allows for these plots come first.
-    return [...matched]
-      .sort((a, b) => Number(remainingByMaterial.has(b.id)) - Number(remainingByMaterial.has(a.id)))
-      .slice(0, 30)
-  }, [materials, query, remainingByMaterial])
-
-  function pick(m: MaterialPickerOption) {
-    onPick(m)
-    setQuery('')
-    setOpen(false)
-  }
-
-  return (
-    <div className={`relative ${hasLines ? 'mt-3' : ''}`}>
-      {!hasLines && (
-        <p className="mb-2 rounded-lg border border-dashed border-slate-200 py-4 text-center text-sm text-slate-500">
-          ยังไม่มีรายการ พิมพ์ชื่อวัสดุด้านล่างเพื่อเพิ่ม
-        </p>
-      )}
-      <div className="relative">
-        <Plus className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-indigo-500" />
-        <input
-          id="pr-material-search"
-          type="text"
-          value={query}
-          autoComplete="off"
-          onChange={(e) => {
-            setQuery(e.target.value)
-            setOpen(true)
-          }}
-          onFocus={() => setOpen(true)}
-          onBlur={() => setTimeout(() => setOpen(false), 150)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') {
-              e.preventDefault()
-              if (results[0]) pick(results[0])
-            }
-          }}
-          placeholder="+ พิมพ์ชื่อวัสดุที่จะขอ"
-          className="w-full rounded-xl border-2 border-indigo-200 py-3 pl-9 pr-3 text-base focus:border-indigo-500"
-        />
-      </div>
-      {open && (
-        <div className="absolute z-20 mt-1 max-h-72 w-full overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-lg">
-          {results.length === 0 ? (
-            <p className="px-3 py-3 text-sm text-slate-500">ไม่พบวัสดุนี้ในรายการ หากต้องการวัสดุใหม่ ให้แจ้งฝ่ายจัดซื้อเพิ่มให้</p>
-          ) : (
-            results.map((m) => {
-              const r = remainingByMaterial.get(m.id)
-              return (
-                <button
-                  key={m.id}
-                  type="button"
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => pick(m)}
-                  className="flex w-full items-center justify-between gap-3 px-3 py-2 text-left text-sm hover:bg-indigo-50"
-                >
-                  <span className="min-w-0 truncate text-slate-800">
-                    {m.name} <span className="text-slate-400">({m.unit})</span>
-                  </span>
-                  {r && (
-                    <span className="shrink-0 text-xs text-slate-500">
-                      BOQ เหลือ {fmt(Math.max(r.remaining, 0))} {r.unit}
-                    </span>
-                  )}
-                </button>
-              )
-            })
-          )}
-        </div>
       )}
     </div>
   )

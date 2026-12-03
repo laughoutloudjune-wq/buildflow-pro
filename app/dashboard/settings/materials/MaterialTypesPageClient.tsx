@@ -1,9 +1,11 @@
 'use client'
 
+import { buildUnitIndex, isPlaceholderUnit, suggestUnit } from '@/lib/materials/unit-suggest'
 import { useEffect, useMemo, useState, useTransition } from 'react'
+import { BackButton } from '@/components/ui/BackButton'
+import { useUrlNumber, useSkipFirstEffect, useUrlString } from '@/lib/use-url-state'
 import ActionMenu from '@/components/ui/ActionMenu'
-import Link from 'next/link'
-import { ArrowLeft, Loader2, PackageCheck, PackageX, Pencil, Plus, RotateCcw, Tags, Trash2, Upload, X } from 'lucide-react'
+import { Loader2, PackageCheck, PackageX, Pencil, Plus, RotateCcw, Tags, Trash2, Upload, X } from 'lucide-react'
 import { Card } from '@/components/ui/Card'
 import Pagination, { usePagedRows } from '@/components/ui/Pagination'
 import { Button } from '@/components/ui/Button'
@@ -21,14 +23,17 @@ import {
   bulkSetMaterialUnit,
   createMaterialType,
   removeMaterialType,
+  getMaterialImages,
   getMaterialCatalog,
   reactivateMaterialType,
   updateMaterialPrice,
   updateMaterialType,
 } from '@/actions/material-actions'
 import MaterialImportModal from '@/components/materials/MaterialImportModal'
+import MaterialPhotoField from '@/components/materials/MaterialPhotoField'
 import type { MaterialCatalogRow, MaterialType } from '@/lib/types/materials'
 import { TableFrame } from '@/components/ui/TableFrame'
+import { categoryIcon } from '@/lib/materials/categoryIcon'
 
 const PAGE_SIZE = 25
 
@@ -48,9 +53,9 @@ export default function MaterialTypesPageClient({
   const toast = useToast()
 
   const [showInactive, setShowInactive] = useState(false)
-  const [categoryFilter, setCategoryFilter] = useState(ALL_CATEGORIES)
-  const [search, setSearch] = useState('')
-  const [page, setPage] = useState(1)
+  const [categoryFilter, setCategoryFilter] = useUrlString('cat', ALL_CATEGORIES)
+  const [search, setSearch] = useUrlString('q', '')
+  const [page, setPage] = useUrlNumber('page', 1)
 
   const [isModalOpen, setIsModalOpen] = useState(false)
   const [isImportOpen, setIsImportOpen] = useState(false)
@@ -74,6 +79,14 @@ export default function MaterialTypesPageClient({
   const [isCleanupOpen, setIsCleanupOpen] = useState(false)
   const [isBulkDeactivateConfirmOpen, setIsBulkDeactivateConfirmOpen] = useState(false)
   const [deactivateTarget, setDeactivateTarget] = useState<MaterialCatalogRow | null>(null)
+  // Photos load separately so the page still works if the photo column isn't there.
+  const [images, setImages] = useState<Record<number, string>>({})
+  const [photoPreview, setPhotoPreview] = useState<{ url: string; name: string } | null>(null)
+  useEffect(() => {
+    getMaterialImages()
+      .then(setImages)
+      .catch(() => {})
+  }, [])
 
   useEffect(() => {
     if (initialError) toast.error(initialError)
@@ -106,6 +119,14 @@ export default function MaterialTypesPageClient({
     return Array.from(set).sort((a, b) => a.localeCompare(b, 'th'))
   }, [materials])
 
+  // Unit suggestion for the add/edit box: from look-alike materials already in
+  // the catalog (or a pack written in the name), never a fixed list.
+  const unitIndex = useMemo(() => buildUnitIndex(materials), [materials])
+  const unitSuggestion = useMemo(
+    () => (nameDraft.trim() ? suggestUnit(nameDraft, unitIndex) : null),
+    [nameDraft, unitIndex]
+  )
+
   const filtered = useMemo(() => {
     const term = search.trim().toLowerCase()
     return materials.filter((m) => {
@@ -121,7 +142,7 @@ export default function MaterialTypesPageClient({
 
   // Narrowing the list should put the user back at the start of it, not on
   // whatever page number they happened to be on.
-  useEffect(() => {
+  useSkipFirstEffect(() => {
     setPage(1)
   }, [showInactive, categoryFilter, search])
 
@@ -403,15 +424,36 @@ export default function MaterialTypesPageClient({
     })
   }
 
+  // Small picture beside each name: the material's photo (tap to enlarge),
+  // or its category icon when no photo has been added yet.
+  function renderThumb(material: MaterialCatalogRow) {
+    const url = images[material.id]
+    const box = 'flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-md bg-slate-100 text-slate-400'
+    if (!url) {
+      const Icon = categoryIcon(material.category || '')
+      return (
+        <div className={box}>
+          <Icon className="h-5 w-5" aria-hidden />
+        </div>
+      )
+    }
+    return (
+      <button
+        type="button"
+        className={`${box} cursor-zoom-in`}
+        aria-label={`ดูรูป ${material.name}`}
+        onClick={() => setPhotoPreview({ url, name: material.name })}
+      >
+        {/* eslint-disable-next-line @next/next/no-img-element -- small public storage thumbnails */}
+        <img src={url} alt="" loading="lazy" className="h-full w-full object-cover" />
+      </button>
+    )
+  }
+
   return (
     <PageContainer width="standard">
       <div>
-        <Link
-          href="/dashboard/settings"
-          className="mb-2 flex w-fit items-center gap-1 text-sm text-slate-500 transition hover:text-indigo-600"
-        >
-          <ArrowLeft className="h-4 w-4" /> กลับไปตั้งค่า
-        </Link>
+        <BackButton fallbackHref="/dashboard/settings" label="กลับไปตั้งค่า" />
         <PageHeader
           title="รายการวัสดุ (Material Catalog)"
           subtitle="จัดการชื่อวัสดุ หน่วย หมวดหมู่ และราคาล่าสุดที่ใช้อ้างอิงเวลาบันทึกการใช้วัสดุในแต่ละงาน"
@@ -530,7 +572,10 @@ export default function MaterialTypesPageClient({
                     <td className="px-4 py-3">
                       <input type="checkbox" checked={selected.has(material.id)} onChange={() => toggleSelectOne(material.id)} />
                     </td>
-                    <td className="px-4 py-3 font-medium text-slate-800">
+                    <td className="px-4 py-2 font-medium text-slate-800">
+                      <div className="flex items-center gap-3">
+                      {renderThumb(material)}
+                      <div className="min-w-0">
                       {material.name}
                       {!material.is_active && (
                         <span className="ml-2 rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-500">ปิดใช้งาน</span>
@@ -543,6 +588,8 @@ export default function MaterialTypesPageClient({
                           รับเข้าอย่างเดียว
                         </span>
                       )}
+                      </div>
+                      </div>
                     </td>
                     <td className="px-4 py-3 text-slate-500">{material.category || '-'}</td>
                     <td className="px-4 py-3 text-slate-500">{material.unit}</td>
@@ -628,6 +675,20 @@ export default function MaterialTypesPageClient({
               />
             )}
           </div>
+          <MaterialPhotoField
+            materialId={editingMaterial?.id ?? null}
+            url={editingMaterial ? images[editingMaterial.id] || null : null}
+            onChange={(url) => {
+              if (!editingMaterial) return
+              const id = editingMaterial.id
+              setImages((prev) => {
+                const next = { ...prev }
+                if (url) next[id] = url
+                else delete next[id]
+                return next
+              })
+            }}
+          />
           <div className="grid grid-cols-2 gap-4">
             <div>
               <label className="mb-1 block text-sm font-medium text-slate-700">หน่วย</label>
@@ -637,6 +698,17 @@ export default function MaterialTypesPageClient({
                 className="w-full"
                 placeholder="แกลลอน / ถุง / กก."
               />
+              {isPlaceholderUnit(unitDraft) && (
+                <div className="mt-1 text-xs text-amber-700">
+                  {unitSuggestion ? (
+                    <button type="button" onClick={() => setUnitDraft(unitSuggestion.unit)} className="text-left underline">
+                      แนะนำ: {unitSuggestion.unit} ({unitSuggestion.why}) — กดเพื่อใช้
+                    </button>
+                  ) : (
+                    <span>ยังไม่ใส่หน่วยก็ได้ ระบบจะจำหน่วยจากใบสั่งซื้อครั้งแรก</span>
+                  )}
+                </div>
+              )}
             </div>
             <div>
               <label className="mb-1 block text-sm font-medium text-slate-700">ราคา/หน่วยล่าสุด (บาท)</label>
@@ -817,6 +889,18 @@ export default function MaterialTypesPageClient({
         onCancel={() => setDeactivateTarget(null)}
         onConfirm={handleConfirmDeactivate}
       />
+      {photoPreview && (
+        <button
+          type="button"
+          onClick={() => setPhotoPreview(null)}
+          aria-label="ปิดรูป"
+          className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-3 bg-slate-900/80 p-6 text-white"
+        >
+          {/* eslint-disable-next-line @next/next/no-img-element -- public storage photo */}
+          <img src={photoPreview.url} alt={photoPreview.name} className="max-h-[75vh] max-w-full rounded-xl object-contain" />
+          <span className="text-center text-sm">{photoPreview.name}</span>
+        </button>
+      )}
     </PageContainer>
   )
 }

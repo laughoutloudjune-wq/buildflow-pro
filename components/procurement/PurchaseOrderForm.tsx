@@ -1,9 +1,10 @@
 'use client'
 
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState, useTransition } from 'react'
+import { BackButton } from '@/components/ui/BackButton'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { AlertTriangle, ArrowLeft, Link2, Loader2, MapPin, Plus, Repeat2, Trash2, X } from 'lucide-react'
+import { AlertTriangle, Link2, Loader2, MapPin, Plus, Repeat2, Trash2, X } from 'lucide-react'
 import { Card } from '@/components/ui/Card'
 import { Button } from '@/components/ui/Button'
 import Modal from '@/components/ui/Modal'
@@ -29,10 +30,13 @@ import {
 import { getBoqCheckForDraft } from '@/actions/procurement/boq-control'
 import { getUnitConversions } from '@/actions/procurement/unit-conversions'
 import UnitConversionNote from '@/components/procurement/UnitConversionNote'
+import LearnMaterialUnit from '@/components/procurement/LearnMaterialUnit'
+import { isPlaceholderUnit } from '@/lib/materials/unit-suggest'
 import { toBaseQty, type UnitConversions } from '@/lib/procurement/units'
 import BoqCheckPanel, { type BoqCheckLine } from '@/components/procurement/BoqCheckPanel'
 import PurchasePurposePicker, { usePurchasePurpose } from '@/components/procurement/PurchasePurposePicker'
 import type { ControlScope } from '@/lib/procurement/boqControl'
+import { BRANCH_REQUIRED_MESSAGE } from '@/lib/procurement/supplierBranch'
 import { requestScopeLabel } from '@/lib/procurement/allocations'
 import AddRequestLinesModal, { type RequestPick } from '@/components/procurement/AddRequestLinesModal'
 import { allocationTotal, takeCombineDraft, type LineAllocationDraft } from '@/lib/procurement/combineDraft'
@@ -323,6 +327,9 @@ const PurchaseOrderForm = forwardRef<PurchaseOrderFormHandle, {
    * suppliers that actually have branches; '' means the supplier's own
    * record supplies the branch code and address, exactly as before. */
   const [supplierBranchId, setSupplierBranchId] = useState('')
+  // Shown right under the branch field: a toast alone disappears while the
+  // field that needs fixing may be off-screen in a long form.
+  const [branchError, setBranchError] = useState('')
   const [companyId, setCompanyId] = useState('')
   const [vatOption, setVatOption] = useState('vat7_exclusive')
   const [orderDate, setOrderDate] = useState(() => todayInBangkok())
@@ -926,6 +933,7 @@ const PurchaseOrderForm = forwardRef<PurchaseOrderFormHandle, {
     // real choice, since leaving it blank would just be a required click.
     const branches = supplier?.supplier_branches || []
     setSupplierBranchId(branches.length === 1 ? branches[0].id : '')
+    setBranchError('')
   }
 
   function handleStatusPillClick(next: 'draft' | 'sent') {
@@ -1115,7 +1123,7 @@ const PurchaseOrderForm = forwardRef<PurchaseOrderFormHandle, {
             ...line,
             purchase_request_item_id: null,
             allocations: merged,
-            quantity_ordered: String(allocationTotal(merged)),
+            quantity_ordered: String(allocationTotal(merged) + extraBeyondRequests(line)),
             closes_request_line: false,
           }
         } else {
@@ -1209,9 +1217,16 @@ const PurchaseOrderForm = forwardRef<PurchaseOrderFormHandle, {
       prev.map((l, i) => {
         if (i !== lineIndex || !l.allocations) return l
         const allocations = l.allocations.map((a, j) => (j === allocIndex ? { ...a, quantity } : a))
-        return { ...l, allocations, quantity_ordered: String(allocationTotal(allocations)) }
+        return { ...l, allocations, quantity_ordered: String(allocationTotal(allocations) + extraBeyondRequests(l)) }
       })
     )
+  }
+
+  /** Quantity on a combined line bought on top of what the requests asked
+   * for (the line total minus its allocations, never negative). */
+  function extraBeyondRequests(l: Line): number {
+    if (!l.allocations) return 0
+    return Math.max(0, (Number(l.quantity_ordered) || 0) - allocationTotal(l.allocations))
   }
 
   function removeAllocation(lineIndex: number, allocIndex: number) {
@@ -1219,7 +1234,7 @@ const PurchaseOrderForm = forwardRef<PurchaseOrderFormHandle, {
       prev.map((l, i) => {
         if (i !== lineIndex || !l.allocations) return l
         const allocations = l.allocations.filter((_, j) => j !== allocIndex)
-        return { ...l, allocations, quantity_ordered: String(allocationTotal(allocations)) }
+        return { ...l, allocations, quantity_ordered: String(allocationTotal(allocations) + extraBeyondRequests(l)) }
       })
     )
   }
@@ -1272,6 +1287,14 @@ const PurchaseOrderForm = forwardRef<PurchaseOrderFormHandle, {
   function handleSubmit() {
     if (!projectId) return toast.error(purpose === 'store' ? 'ไม่พบโครงการสโตร์กลางในระบบ' : 'กรุณาเลือกโครงการ')
     if (!supplierId) return toast.error('กรุณาเลือกผู้จำหน่าย')
+    // A supplier with branches must name the branch that issues the invoice
+    // (suppliers without branches never reach this - supplierBranches is empty).
+    if (supplierBranches.length > 0 && !supplierBranchId) {
+      setBranchError(BRANCH_REQUIRED_MESSAGE)
+      toast.error(BRANCH_REQUIRED_MESSAGE)
+      document.getElementById('po-supplier-branch')?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+      return
+    }
     if (!companyId) return toast.error('กรุณาเลือกบริษัทผู้ซื้อ')
     if (plotScope === 'plot' && !plotId) return toast.error('กรุณาเลือกแปลง')
     if (plotScope === 'group' && !plotGroupId) return toast.error('กรุณาเลือกกลุ่มแปลง')
@@ -1281,6 +1304,10 @@ const PurchaseOrderForm = forwardRef<PurchaseOrderFormHandle, {
     const droppedReceivedLine = lines.some((l) => l.quantity_received > 0 && !(l.material_type_id && Number(l.quantity_ordered) >= l.quantity_received))
     if (droppedReceivedLine) return toast.error('มีรายการที่รับของแล้วแต่จำนวนสั่งซื้อน้อยกว่าจำนวนที่รับ กรุณาแก้ไขก่อนบันทึก')
     if (isOutsideBoq && !outsideBoqReason.trim()) return toast.error('กรุณาระบุเหตุผลที่ซื้อนอก BOQ')
+    const belowSlices = validLines.find((l) => l.allocations && l.allocations.length > 1 && Number(l.quantity_ordered) < allocationTotal(l.allocations))
+    if (belowSlices) {
+      return toast.error(`${belowSlices.material_name || 'รายการ'}: จำนวนสั่งน้อยกว่าผลรวมของคำขอซื้อที่ผูกไว้ กรุณาแก้จำนวนในแต่ละ PR ด้านล่างรายการ`)
+    }
 
     const payload = {
       supplier_id: supplierId,
@@ -1309,8 +1336,11 @@ const PurchaseOrderForm = forwardRef<PurchaseOrderFormHandle, {
         allocations: l.allocations
           ? l.allocations.map((a) => ({ purchase_request_item_id: a.purchase_request_item_id, quantity: Number(a.quantity) || 0 }))
           : undefined,
-        // A consolidated line's total is the sum of its allocations.
-        quantity_ordered: l.allocations ? allocationTotal(l.allocations) : Number(l.quantity_ordered),
+        // What purchasing typed is what is ordered. (This used to be raised to
+        // the allocation total, which silently put the request's quantity back
+        // whenever the line was edited below it.) handleSubmit rejects a
+        // multi-request line whose total is below its slices instead.
+        quantity_ordered: Number(l.quantity_ordered),
         closes_request_line: !l.allocations && Boolean(l.purchase_request_item_id) && l.closes_request_line,
         unit: l.unit?.trim() && l.unit.trim() !== catalogUnit(l) ? l.unit.trim() : null,
         unit_price: Number(l.unit_price) || 0,
@@ -1436,9 +1466,7 @@ const PurchaseOrderForm = forwardRef<PurchaseOrderFormHandle, {
     <div className={`mx-auto max-w-5xl ${readOnly || onClose ? 'pb-10' : 'pb-24'}`}>
       {mode === 'create' && (
         <div className="mb-5">
-          <Link href={backHref} className="mb-2 flex w-fit items-center gap-1 text-sm text-slate-500 transition hover:text-indigo-600">
-            <ArrowLeft className="h-4 w-4" /> กลับไปใบสั่งซื้อ
-          </Link>
+          <BackButton fallbackHref={backHref} label="กลับไปใบสั่งซื้อ" />
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h1 className="text-[22px] font-semibold tracking-tight text-slate-900">สร้างใบสั่งซื้อใหม่</h1>
             {fromRequestId && (
@@ -1519,8 +1547,10 @@ const PurchaseOrderForm = forwardRef<PurchaseOrderFormHandle, {
             {/* Only vendors that actually have branches get a picker - for the
               * single-location majority this row never appears. */}
             {selectedSupplier && supplierBranches.length > 0 && (
-              <div>
-                <label className={fieldLabel}>สาขาที่ออกบิล</label>
+              <div id="po-supplier-branch">
+                <label className={fieldLabel}>
+                  สาขาที่ออกบิล{!readOnly && <span className="text-red-500"> *</span>}
+                </label>
                 <SearchableSelect
                   options={supplierBranches.map((branch) => ({
                     value: branch.id,
@@ -1530,10 +1560,14 @@ const PurchaseOrderForm = forwardRef<PurchaseOrderFormHandle, {
                         : `${branch.name} (สาขา ${branch.branch_code})`,
                   }))}
                   value={supplierBranchId}
-                  onChange={setSupplierBranchId}
+                  onChange={(id) => {
+                    setSupplierBranchId(id)
+                    setBranchError('')
+                  }}
                   placeholder="เลือกสาขา"
                   disabled={readOnly}
                 />
+                {branchError && <p className="mt-1 text-xs font-medium text-red-600">{branchError}</p>}
               </div>
             )}
             {selectedSupplier ? (
@@ -2021,6 +2055,14 @@ const PurchaseOrderForm = forwardRef<PurchaseOrderFormHandle, {
                             </div>
                           </div>
                         )}
+                        {line.allocations && extraBeyondRequests(line) > 0 && (
+                          <p className="mt-1 text-[11px] text-amber-700">
+                            สั่งเพิ่มเกินที่คำขอซื้อขอไว้ {extraBeyondRequests(line).toLocaleString('th-TH', { maximumFractionDigits: 4 })} {materialUnit(line) || ''} (ไม่ผูกกับคำขอซื้อใบใด)
+                          </p>
+                        )}
+                        {line.allocations && line.allocations.length > 1 && (Number(line.quantity_ordered) || 0) < allocationTotal(line.allocations) && (
+                          <p className="mt-1 text-[11px] text-amber-700">จำนวนสั่งน้อยกว่าผลรวมของ PR ที่ผูกไว้ - แก้จำนวนในแต่ละ PR ด้านบนก่อนบันทึก</p>
+                        )}
                         {sourceRequestNo != null && !line.allocations && <RequestLinkNote line={line} requestLines={requestLines} />}
                         {/* Purchasing's answer to the request line. When the
                           * two sides count the same way the arithmetic still
@@ -2162,11 +2204,18 @@ const PurchaseOrderForm = forwardRef<PurchaseOrderFormHandle, {
                             min={line.quantity_received || 0}
                             step="any"
                             value={line.quantity_ordered}
-                            onChange={(e) => updateLine(i, { quantity_ordered: e.target.value })}
+                            onChange={(e) => {
+                              const value = e.target.value
+                              // One linked request: its slice IS this line, so it
+                              // follows what was typed (in the unit typed).
+                              if (line.allocations?.length === 1) {
+                                updateLine(i, { quantity_ordered: value, allocations: [{ ...line.allocations[0], quantity: value }] })
+                              } else {
+                                updateLine(i, { quantity_ordered: value })
+                              }
+                            }}
                             className="w-full text-right"
                             disabled={readOnly}
-                            readOnly={Boolean(line.allocations)}
-                            title={line.allocations ? 'ผลรวมของจำนวนที่จัดสรรจากคำขอซื้อแต่ละใบ' : undefined}
                           />
                           <input
                             value={line.unit ?? ''}
@@ -2178,7 +2227,22 @@ const PurchaseOrderForm = forwardRef<PurchaseOrderFormHandle, {
                             disabled={readOnly}
                           />
                         </div>
-                        {line.unit?.trim() && line.material_type_id > 0 && !readOnly && (
+                        {line.material_type_id > 0 && !readOnly && isPlaceholderUnit(catalogUnit(line)) && (
+                          line.unit?.trim() && !isPlaceholderUnit(line.unit) ? (
+                            <LearnMaterialUnit
+                              materialTypeId={line.material_type_id}
+                              unit={line.unit}
+                              onLearned={(baseUnit) => {
+                                const id = line.material_type_id
+                                setMaterials((prev) => prev.map((m) => (m.id === id ? { ...m, unit: baseUnit } : m)))
+                                setConversionsReload((n) => n + 1)
+                              }}
+                            />
+                          ) : (
+                            <p className="mt-1 text-[11px] text-amber-700">วัสดุนี้ยังไม่มีหน่วย — พิมพ์หน่วยที่สั่ง แล้วระบบจะจำไว้ให้</p>
+                          )
+                        )}
+                        {line.unit?.trim() && line.material_type_id > 0 && !readOnly && !isPlaceholderUnit(catalogUnit(line)) && (
                           <UnitConversionNote
                             materialTypeId={line.material_type_id}
                             masterUnit={catalogUnit(line)}
@@ -2290,6 +2354,12 @@ const PurchaseOrderForm = forwardRef<PurchaseOrderFormHandle, {
             <div className="flex justify-between text-rose-600">
               <span>ส่วนลด</span>
               <span>-฿{formatMoney(poDiscountAmount)}</span>
+            </div>
+          )}
+          {vatType === 'inclusive' && vatPercent > 0 && (
+            <div className="flex justify-between text-slate-500">
+              <span>ยอดก่อนภาษี</span>
+              <span>฿{formatMoney(taxable)}</span>
             </div>
           )}
           <div className="flex justify-between text-slate-500">

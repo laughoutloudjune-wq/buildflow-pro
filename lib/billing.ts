@@ -1,5 +1,22 @@
 import { addDaysStr, latestPct } from '@/lib/weekly-plan'
 
+type BillingOrderFields = { billing_date?: string | null; created_at?: string | null; doc_no?: string | number | null }
+
+/**
+ * Chronological order of two bills. Bills are dated by day, so two bills for
+ * one job can share a billing_date; ties fall back to when each was created
+ * and then to the document number, so "the latest bill" never depends on the
+ * order the database happened to return rows in.
+ */
+export function compareBillingChrono(a: BillingOrderFields, b: BillingOrderFields): number {
+  const t = (v: string | null | undefined) => (v ? new Date(v).getTime() || 0 : 0)
+  const byDate = t(a.billing_date || a.created_at) - t(b.billing_date || b.created_at)
+  if (byDate !== 0) return byDate
+  const byCreated = t(a.created_at) - t(b.created_at)
+  if (byCreated !== 0) return byCreated
+  return (Number(a.doc_no) || 0) - (Number(b.doc_no) || 0)
+}
+
 export type BillingRequestType = 'progress' | 'extra_work'
 export type BillingAdjustmentType = 'addition' | 'deduction'
 
@@ -236,4 +253,20 @@ export function latestRecordedByJob(
     if (!cur || asOf > cur.asOf) out[row.job_assignment_id] = { pct: latest.value, asOf }
   }
   return out
+}
+
+/**
+ * What a progress line should be worth at the CURRENT job price:
+ * BOQ value x percent - already paid. A pending request stores a snapshot
+ * amount from the day it was sent; when the admin later corrects the job's
+ * price that snapshot goes stale. Returns the stored amount unchanged when
+ * it already matches within the rounding slack of a 2-decimal percent (so
+ * requests keyed in by amount are not nudged by a few satang), or when the
+ * line has no percent to derive from.
+ */
+export function currentProgressAmount(storedAmount: number, totalBoq: number, paid: number, percent: number | null | undefined) {
+  if (percent == null || !Number.isFinite(Number(percent))) return storedAmount
+  const fresh = Math.max(0, (totalBoq * Number(percent)) / 100 - paid)
+  const slack = Math.max(1, totalBoq * 0.00005 + 0.01)
+  return Math.abs(fresh - storedAmount) <= slack ? storedAmount : fresh
 }
