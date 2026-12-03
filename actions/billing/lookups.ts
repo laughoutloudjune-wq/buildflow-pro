@@ -3,7 +3,7 @@
 import { createClient } from '@/lib/supabase/server'
 import { requireModuleAccess } from '@/lib/auth/route-access'
 import type { ProgressHistoryItem } from '@/lib/types/billing'
-import { latestRecordedByJob, type RecordedProgress } from '@/lib/billing'
+import { compareBillingChrono, latestRecordedByJob, type RecordedProgress } from '@/lib/billing'
 
 // Contractor rates, job payments and billing history are construction money
 // (M-03) - sales must never reach these, foreman/PM/admin/accountant may.
@@ -130,11 +130,7 @@ export async function getJobProgressHistory(jobAssignmentIds: string[]) {
   }
 
   for (const key of Object.keys(out)) {
-    out[key].sort((a, b) => {
-      const ta = new Date(a.billing_date || a.created_at || 0).getTime()
-      const tb = new Date(b.billing_date || b.created_at || 0).getTime()
-      return tb - ta
-    })
+    out[key].sort((a, b) => compareBillingChrono(b, a))
   }
   return out
 }

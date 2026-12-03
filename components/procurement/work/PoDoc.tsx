@@ -178,6 +178,7 @@ export default function PoDoc({ id, ctx }: { id: string; ctx: DocCtx }) {
                   <td>
                     {item.material_types?.name || '-'}
                     {item.description && <div className="text-xs text-slate-500">{item.description}</div>}
+                    {item.purpose && <div className="mt-0.5 inline-block rounded-full bg-indigo-50 px-2 py-0.5 text-xs font-medium text-indigo-700">สำหรับ: {item.purpose}</div>}
                   </td>
                   <td className="n whitespace-nowrap">
                     {qtyText(ordered)} {unit}
@@ -213,6 +214,14 @@ export default function PoDoc({ id, ctx }: { id: string; ctx: DocCtx }) {
               <td className="n">{formatCurrency(subtotal)}</td>
               <td className="hidden sm:table-cell" />
             </tr>
+            {order.vat_type === 'inclusive' && Number(order.vat_percent) > 0 && (
+              <tr>
+                <td colSpan={4} className="hidden sm:table-cell" />
+                <td className="n text-slate-500">ยอดก่อนภาษี</td>
+                <td className="n">{formatCurrency(total - vat)}</td>
+                <td className="hidden sm:table-cell" />
+              </tr>
+            )}
             <tr>
               <td colSpan={4} className="hidden sm:table-cell" />
               <td className="n text-slate-500">VAT {Number(order.vat_percent)}%</td>

@@ -5,7 +5,7 @@ import { revalidatePath } from 'next/cache'
 import { normalizeAdjustmentsWithPlot } from '@/actions/_shared/billing-adjustments'
 import { derivePlotLabelFromJobs } from '@/actions/_shared/plot-maps'
 import { requireModuleAccess } from '@/lib/auth/route-access'
-import { computeActualPayout } from '@/lib/billing'
+import { compareBillingChrono, computeActualPayout } from '@/lib/billing'
 
 // ดึงรายชื่อผู้รับเหมาทั้งหมด (พร้อมชื่อประเภทช่าง)
 export async function getContractors() {
@@ -167,9 +167,9 @@ export async function getContractorApprovedHistory(contractorId: string) {
   // approved-history rows already contain its full progress trail: sort all
   // billing_jobs entries per job_assignment chronologically and take the
   // prior entry's progress_percent as the "from" value (0 if it's the first).
-  const jobEntries: Array<{ billId: string; jobId: string; jobAssignmentId: string | null; at: number; progress: number | null }> = []
+  const jobEntries: Array<{ billId: string; jobId: string; jobAssignmentId: string | null; at: Parameters<typeof compareBillingChrono>[0]; progress: number | null }> = []
   for (const bill of rows as any[]) {
-    const at = new Date(bill.billing_date || bill.created_at || 0).getTime()
+    const at = bill
     for (const job of bill.billing_jobs || []) {
       jobEntries.push({
         billId: bill.id,
@@ -189,7 +189,7 @@ export async function getContractorApprovedHistory(contractorId: string) {
   }
   const previousProgressByJobId = new Map<string, number>()
   for (const entries of entriesByAssignment.values()) {
-    entries.sort((a, b) => a.at - b.at)
+    entries.sort((a, b) => compareBillingChrono(a.at, b.at))
     let previous = 0
     for (const entry of entries) {
       previousProgressByJobId.set(entry.jobId, previous)
@@ -221,7 +221,7 @@ function buildBankAccount(formData: FormData) {
 }
 
 // เพิ่มผู้รับเหมาใหม่
-export async function createContractor(formData: FormData) {
+export async function createContractor(formData: FormData): Promise<{ ok: boolean; error?: string }> {
   await requireModuleAccess('contractors')
   const supabase = await createClient()
 
@@ -231,7 +231,7 @@ export async function createContractor(formData: FormData) {
   const bank_account = buildBankAccount(formData)
   const tax_id = formData.get('tax_id') as string
 
-  if (!name || !type_id) return
+  if (!name || !type_id) return { ok: false, error: 'กรุณากรอกชื่อและเลือกประเภทผู้รับเหมา' }
 
   const { error } = await supabase
     .from('contractors')
@@ -243,8 +243,11 @@ export async function createContractor(formData: FormData) {
       tax_id 
     }])
 
-  if (error) throw new Error(error.message)
+  if (error) {
+    return { ok: false, error: error.code === '42501' ? 'ไม่มีสิทธิ์เพิ่มผู้รับเหมา' : `บันทึกไม่สำเร็จ: ${error.message}` }
+  }
   revalidatePath('/dashboard/contractors')
+  return { ok: true }
 }
 
 // ลบผู้รับเหมา
