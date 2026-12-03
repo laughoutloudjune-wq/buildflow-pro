@@ -105,7 +105,7 @@ export default function HouseModelsPageClient({ models, projects }: { models: Ho
   }
   const projectFiltered = projectId && projectId !== 'all' ? models.filter((m) => m.project_id === projectId) : models
 
-  const projectMetaById = new Map(projects.map((p: any) => [p.id, p]))
+  const projectMetaById = new Map(projects.map((p) => [p.id, p]))
   const searchedModels = useMemo(() => {
     const q = search.trim().toLowerCase()
     if (!q) return projectFiltered
