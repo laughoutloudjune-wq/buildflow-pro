@@ -128,6 +128,8 @@ export type PurchaseRequestItem = {
    * and the "this order covers it" tick by the database. */
   line_status: 'open' | 'ordered' | 'arrived' | 'closed'
   close_reason?: string | null
+  /** Why this line is not ordered yet (free text, informational). */
+  pending_note?: string | null
   /** This line's own unit, when the requester means something other than the
    * material's catalog unit (e.g. counting pieces for a material catalogued
    * by the box). Null means "use material_types.unit" - true for the vast

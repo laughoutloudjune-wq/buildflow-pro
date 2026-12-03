@@ -26,6 +26,7 @@ import {
   rejectPurchaseRequest as rejectPurchaseRequestImpl,
   settlePurchaseRequestItems as settlePurchaseRequestItemsImpl,
   undoPurchaseRequestItemSettlement as undoPurchaseRequestItemSettlementImpl,
+  setRequestItemPendingNote as setRequestItemPendingNoteImpl,
   pmReviewPurchaseRequest as pmReviewPurchaseRequestImpl,
   getApprovedRequestsForOrder as getApprovedRequestsForOrderImpl,
   getEligibleRequestLinesForOrder as getEligibleRequestLinesForOrderImpl,
@@ -160,6 +161,10 @@ export async function settlePurchaseRequestItems(input: Parameters<typeof settle
 
 export async function pmReviewPurchaseRequest(id: string, comment?: string) {
   return pmReviewPurchaseRequestImpl(id, comment)
+}
+
+export async function setRequestItemPendingNote(itemId: string, note: string, requestId: string) {
+  return setRequestItemPendingNoteImpl(itemId, note, requestId)
 }
 
 export async function undoPurchaseRequestItemSettlement(settlementId: string, requestId: string) {
