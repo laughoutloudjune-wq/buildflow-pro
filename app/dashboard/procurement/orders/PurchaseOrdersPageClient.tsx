@@ -1,4 +1,5 @@
 'use client'
+import { useTour } from '@/components/tour/TourProvider'
 
 import { useEffect, useMemo, useState } from 'react'
 import { useUrlNumber, useUrlState, useSkipFirstEffect, useUrlString } from '@/lib/use-url-state'
@@ -80,6 +81,7 @@ export default function PurchaseOrdersPageClient({
   options: PurchaseOrderFormOptions
   initialError?: string | null
 }) {
+  useTour('po-list')
   const router = useRouter()
   const toast = useToast()
   const [selected, setSelected] = useState<Set<string>>(new Set())
@@ -264,7 +266,7 @@ export default function PurchaseOrdersPageClient({
                 <Layers className="h-4 w-4" /> รวมคำขอซื้อ
               </Button>
             </Link>
-            <Button onClick={() => setCreating(true)}>
+            <Button onClick={() => setCreating(true)} data-tour="po-create">
               <Plus className="h-4 w-4" /> สร้างใบสั่งซื้อ
             </Button>
           </div>
@@ -374,7 +376,7 @@ export default function PurchaseOrdersPageClient({
                         <input type="checkbox" checked={selected.has(o.id)} onChange={() => toggleOne(o.id)} />
                       </td>
                       <td className="whitespace-nowrap px-3 py-1.5">
-                        <button type="button" onClick={() => setViewOrderId(o.id)} className="font-mono font-medium text-indigo-600 hover:underline">
+                        <button type="button" onClick={() => setViewOrderId(o.id)} data-tour="po-open" className="font-mono font-medium text-indigo-600 hover:underline">
                           {o.po_no}
                         </button>
                       </td>
