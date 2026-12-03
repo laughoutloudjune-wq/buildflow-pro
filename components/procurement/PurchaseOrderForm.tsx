@@ -1299,6 +1299,10 @@ const PurchaseOrderForm = forwardRef<PurchaseOrderFormHandle, {
     const droppedReceivedLine = lines.some((l) => l.quantity_received > 0 && !(l.material_type_id && Number(l.quantity_ordered) >= l.quantity_received))
     if (droppedReceivedLine) return toast.error('มีรายการที่รับของแล้วแต่จำนวนสั่งซื้อน้อยกว่าจำนวนที่รับ กรุณาแก้ไขก่อนบันทึก')
     if (isOutsideBoq && !outsideBoqReason.trim()) return toast.error('กรุณาระบุเหตุผลที่ซื้อนอก BOQ')
+    const belowSlices = validLines.find((l) => l.allocations && l.allocations.length > 1 && Number(l.quantity_ordered) < allocationTotal(l.allocations))
+    if (belowSlices) {
+      return toast.error(`${belowSlices.material_name || 'รายการ'}: จำนวนสั่งน้อยกว่าผลรวมของคำขอซื้อที่ผูกไว้ กรุณาแก้จำนวนในแต่ละ PR ด้านล่างรายการ`)
+    }
 
     const payload = {
       supplier_id: supplierId,
@@ -1327,8 +1331,11 @@ const PurchaseOrderForm = forwardRef<PurchaseOrderFormHandle, {
         allocations: l.allocations
           ? l.allocations.map((a) => ({ purchase_request_item_id: a.purchase_request_item_id, quantity: Number(a.quantity) || 0 }))
           : undefined,
-        // A consolidated line's total is at least the sum of its allocations; anything above is extra bought beyond the requests.
-        quantity_ordered: l.allocations ? Math.max(allocationTotal(l.allocations), Number(l.quantity_ordered) || 0) : Number(l.quantity_ordered),
+        // What purchasing typed is what is ordered. (This used to be raised to
+        // the allocation total, which silently put the request's quantity back
+        // whenever the line was edited below it.) handleSubmit rejects a
+        // multi-request line whose total is below its slices instead.
+        quantity_ordered: Number(l.quantity_ordered),
         closes_request_line: !l.allocations && Boolean(l.purchase_request_item_id) && l.closes_request_line,
         unit: l.unit?.trim() && l.unit.trim() !== catalogUnit(l) ? l.unit.trim() : null,
         unit_price: Number(l.unit_price) || 0,
@@ -2048,8 +2055,8 @@ const PurchaseOrderForm = forwardRef<PurchaseOrderFormHandle, {
                             สั่งเพิ่มเกินที่คำขอซื้อขอไว้ {extraBeyondRequests(line).toLocaleString('th-TH', { maximumFractionDigits: 4 })} {materialUnit(line) || ''} (ไม่ผูกกับคำขอซื้อใบใด)
                           </p>
                         )}
-                        {line.allocations && (Number(line.quantity_ordered) || 0) < allocationTotal(line.allocations) && (
-                          <p className="mt-1 text-[11px] text-amber-700">จำนวนสั่งน้อยกว่าผลรวมที่จัดสรรจากคำขอซื้อ - จะใช้ยอดรวมที่จัดสรรแทน</p>
+                        {line.allocations && line.allocations.length > 1 && (Number(line.quantity_ordered) || 0) < allocationTotal(line.allocations) && (
+                          <p className="mt-1 text-[11px] text-amber-700">จำนวนสั่งน้อยกว่าผลรวมของ PR ที่ผูกไว้ - แก้จำนวนในแต่ละ PR ด้านบนก่อนบันทึก</p>
                         )}
                         {sourceRequestNo != null && !line.allocations && <RequestLinkNote line={line} requestLines={requestLines} />}
                         {/* Purchasing's answer to the request line. When the
@@ -2192,7 +2199,16 @@ const PurchaseOrderForm = forwardRef<PurchaseOrderFormHandle, {
                             min={line.quantity_received || 0}
                             step="any"
                             value={line.quantity_ordered}
-                            onChange={(e) => updateLine(i, { quantity_ordered: e.target.value })}
+                            onChange={(e) => {
+                              const value = e.target.value
+                              // One linked request: its slice IS this line, so it
+                              // follows what was typed (in the unit typed).
+                              if (line.allocations?.length === 1) {
+                                updateLine(i, { quantity_ordered: value, allocations: [{ ...line.allocations[0], quantity: value }] })
+                              } else {
+                                updateLine(i, { quantity_ordered: value })
+                              }
+                            }}
                             className="w-full text-right"
                             disabled={readOnly}
                           />
