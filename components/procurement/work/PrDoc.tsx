@@ -1,12 +1,13 @@
 'use client'
 
 import { useEffect, useMemo, useState, useTransition } from 'react'
-import { Loader2 } from 'lucide-react'
+import { Loader2, Undo2 } from 'lucide-react'
 import { Button } from '@/components/ui/Button'
 import Modal from '@/components/ui/Modal'
 import ReasonDialog from '@/components/ui/ReasonDialog'
+import ConfirmDialog from '@/components/ui/ConfirmDialog'
 import { useToast } from '@/components/ui/Toast'
-import { approvePurchaseRequest, rejectPurchaseRequest, getEligibleRequestLinesForOrder } from '@/actions/procurement-actions'
+import { approvePurchaseRequest, rejectPurchaseRequest, getEligibleRequestLinesForOrder, setRequestItemPendingNote, undoPurchaseRequestItemSettlement } from '@/actions/procurement-actions'
 import { getBoqCheckForPurchaseRequest } from '@/actions/procurement/boq-control'
 import { isBoqCheckLineOver } from '@/lib/procurement/boqControl'
 import { buildCombineDraft } from '@/lib/procurement/combineDraft'
@@ -28,6 +29,33 @@ import { DocFacts, DocModal, DocSteps, DocTable, Hint, StatusChip, WarnTag, fmtD
 import { daysBetween, nowOf } from '@/lib/procurement/nowStatus'
 import type { DocCtx } from './types'
 
+/** "Why isn't this ordered yet" - saved when the box loses focus. */
+function PendingNoteBox({ itemId, requestId, initial }: { itemId: string; requestId: string; initial: string }) {
+  const toast = useToast()
+  const [value, setValue] = useState(initial)
+  const [saved, setSaved] = useState(initial)
+  async function save() {
+    if (value.trim() === saved.trim()) return
+    const result = await setRequestItemPendingNote(itemId, value, requestId)
+    if ('error' in result) {
+      toast.error(result.error)
+      return
+    }
+    setSaved(value)
+    toast.success('บันทึกหมายเหตุแล้ว')
+  }
+  return (
+    <input
+      type="text"
+      value={value}
+      onChange={(e) => setValue(e.target.value)}
+      onBlur={save}
+      placeholder="ทำไมยังไม่สั่ง? (เช่น รอราคา ร้านของหมด)"
+      className="mt-1 w-full rounded-md border border-amber-200 bg-white px-2 py-1 text-xs"
+    />
+  )
+}
+
 /** A request, in the one window layout. Approve, order, link or close lines
  * without leaving it. */
 export default function PrDoc({ id, ctx }: { id: string; ctx: DocCtx }) {
@@ -39,6 +67,11 @@ export default function PrDoc({ id, ctx }: { id: string; ctx: DocCtx }) {
   const [editing, setEditing] = useState(false)
   const [settleFor, setSettleFor] = useState<string | null>(null)
   const [linking, setLinking] = useState(false)
+  // While some lines still need ordering, lines that already carry a PO number
+  // are tucked away; the link above the table brings them back.
+  const [showOrdered, setShowOrdered] = useState(false)
+  // Undo asks first: the settlement ids it will reopen (one line, or every hand-closed line).
+  const [undoIds, setUndoIds] = useState<string[] | null>(null)
   const [overNames, setOverNames] = useState<string[]>([])
   const [lastBought, setLastBought] = useState<Map<string, { shop: string; price: number; unit: string }>>(new Map())
 
@@ -92,6 +125,14 @@ export default function PrDoc({ id, ctx }: { id: string; ctx: DocCtx }) {
   const now = nowOf({ type: 'PR', id }, ctx.ix, ctx.today)
   const chain = buildChain({ type: 'PR', id }, ctx.ix)
   const items = request.purchase_request_items || []
+  const hasPoNumber = (item: (typeof items)[number]) =>
+    item.line_status === 'ordered' ||
+    item.line_status === 'arrived' ||
+    (item.fulfillment?.links || []).some((l) => !l.cancelled) ||
+    (item.purchase_request_po_links || []).some((l) => l.purchase_order_items?.purchase_orders?.status !== 'cancelled' && l.purchase_order_items?.purchase_orders?.id)
+  const coveredCount = items.filter(hasPoNumber).length
+  const hideCovered = open.length > 0 && request.status !== 'pending_review' && !showOrdered
+  const shownItems = hideCovered ? items.filter((i) => !hasPoNumber(i)) : items
   const isPendingReview = request.status === 'pending_review'
   // Fully ordered and waiting: the main button receives goods on the order that is still open.
   const waitingOrder = request.status !== 'pending_review' && open.length === 0
@@ -112,6 +153,21 @@ export default function PrDoc({ id, ctx }: { id: string; ctx: DocCtx }) {
         return
       }
       ctx.advance()
+    })
+  }
+
+  function undoSettlements(ids: string[]) {
+    startTransition(async () => {
+      for (const sid of ids) {
+        const result = await undoPurchaseRequestItemSettlement(sid, id)
+        if ('error' in result) {
+          toast.error(result.error)
+          break
+        }
+      }
+      setUndoIds(null)
+      ctx.refresh()
+      toast.success('ย้อนกลับแล้ว รายการกลับมารอสั่ง')
     })
   }
 
@@ -158,11 +214,17 @@ export default function PrDoc({ id, ctx }: { id: string; ctx: DocCtx }) {
   const more: MoreItem[] = []
   if (isPendingReview) more.push({ key: 'approve-order', label: 'อนุมัติ + ออกใบสั่งซื้อ', onClick: () => approve(true) })
   if (open.length > 0 && !isPendingReview) {
-    more.push({ key: 'skip', label: 'ไม่ซื้อรายการ (ปิดรายการ)', onClick: () => setSettleFor('all') })
+    more.push({ key: 'skip', label: 'ปิดทุกรายการที่ยังไม่ได้สั่ง (ไม่ซื้อ)', onClick: () => setSettleFor('all') })
+  }
+  const canUndo = request.status === 'approved' || request.status === 'ordered'
+  const settlementIds = items
+    .filter((i) => i.line_status === 'closed')
+    .flatMap((i) => (i.purchase_request_item_settlements || []).map((st) => st.id))
+  if (canUndo && settlementIds.length > 0) {
+    more.push({ key: 'undo-all', label: `ย้อนกลับการปิดรายการทั้งหมด (${settlementIds.length})`, onClick: () => setUndoIds(settlementIds) })
   }
   if (request.status === 'pending_review' || request.status === 'approved') more.push({ key: 'edit', label: 'แก้ไขคำขอ', onClick: () => setEditing(true) })
   more.push({ key: 'print', label: 'พิมพ์ / PDF', href: `/api/procurement/requests/${id}/pdf` })
-  more.push({ key: 'full', label: 'เปิดหน้าเต็ม (แก้การปิดรายการ)', href: `/dashboard/procurement/requests/${id}` })
 
   const primary = isPendingReview ? (
     <Button type="button" onClick={() => approve(false)} disabled={isPending}>
@@ -230,6 +292,16 @@ export default function PrDoc({ id, ctx }: { id: string; ctx: DocCtx }) {
         )}
         {request.note && <p className="text-sm text-slate-600">หมายเหตุ: {request.note}</p>}
 
+        {open.length > 0 && !isPendingReview && coveredCount > 0 && (
+          <button
+            type="button"
+            onClick={() => setShowOrdered((v) => !v)}
+            className="text-xs font-medium text-indigo-600 hover:text-indigo-800"
+          >
+            {showOrdered ? 'ซ่อนรายการที่มี PO แล้ว' : `มี PO แล้ว ${coveredCount} รายการถูกซ่อนไว้ · แสดงทั้งหมด`}
+          </button>
+        )}
+
         <DocTable>
           <thead>
             <tr>
@@ -243,7 +315,7 @@ export default function PrDoc({ id, ctx }: { id: string; ctx: DocCtx }) {
             </tr>
           </thead>
           <tbody>
-            {items.map((item) => {
+            {shownItems.map((item) => {
               const word = requestLineWord(request, item)
               const f = item.fulfillment
               const poLinks = new Map<string, string>()
@@ -281,6 +353,28 @@ export default function PrDoc({ id, ctx }: { id: string; ctx: DocCtx }) {
                       <div className="text-xs text-slate-500">ขอไว้: {item.original_material.name}</div>
                     )}
                     {item.note && <div className="text-xs text-slate-500">{item.note}</div>}
+                    {isOpen && request.status === 'approved' && (
+                      <>
+                        <PendingNoteBox key={`${item.id}:${item.pending_note ?? ''}`} itemId={item.id} requestId={id} initial={item.pending_note || ''} />
+                        <button type="button" onClick={() => setSettleFor(item.id)} className="mt-1 text-xs font-medium text-slate-500 hover:text-slate-800">
+                          ปิดรายการนี้ (ไม่ซื้อ / ซื้อเงินสด)
+                        </button>
+                      </>
+                    )}
+                    {item.line_status === 'closed' &&
+                      (item.purchase_request_item_settlements || []).map((st) => (
+                        <div key={st.id} className="flex flex-wrap items-center gap-x-2 text-xs text-slate-500">
+                          <span>
+                            {st.reason === 'ordered' ? 'ซื้อโดยไม่มี PO' : 'ตัดออก'} {st.quantity} {unit}
+                            {st.note ? ` (${st.note})` : ''}
+                          </span>
+                          {canUndo && (
+                            <button type="button" onClick={() => setUndoIds([st.id])} className="inline-flex items-center gap-1 font-medium text-indigo-600 hover:text-indigo-800">
+                              <Undo2 className="h-3 w-3" /> ย้อนกลับ
+                            </button>
+                          )}
+                        </div>
+                      ))}
                     {isOpen && lastBought.get(item.id) && (
                       <div className="text-xs text-slate-500">
                         ซื้อล่าสุด {lastBought.get(item.id)!.shop}
@@ -361,6 +455,17 @@ export default function PrDoc({ id, ctx }: { id: string; ctx: DocCtx }) {
           }}
         />
       )}
+      <ConfirmDialog
+        isOpen={undoIds !== null}
+        title="ย้อนกลับการปิดรายการ"
+        message={`${undoIds && undoIds.length > 1 ? `${undoIds.length} รายการที่ปิดด้วยมือ` : 'รายการนี้'}จะกลับมาเป็นรอสั่งอีกครั้ง ย้อนกลับได้จนกว่าจะรับของ`}
+        confirmLabel="ย้อนกลับ"
+        cancelLabel="ไม่ย้อน"
+        tone="primary"
+        busy={isPending}
+        onConfirm={() => undoIds && undoSettlements(undoIds)}
+        onCancel={() => setUndoIds(null)}
+      />
       {linking && (
         <RequestPoLinkSheet
           mode="request"

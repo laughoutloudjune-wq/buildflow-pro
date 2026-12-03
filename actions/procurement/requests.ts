@@ -538,3 +538,25 @@ export async function getEligibleRequestLinesForOrder(projectId?: string | null)
   })
   return rows
 }
+
+/** Free-text "why isn't this ordered yet" on a request line. Informational
+ * only - it never changes the line state. */
+export async function setRequestItemPendingNote(
+  itemId: string,
+  note: string,
+  requestId: string
+): Promise<{ ok: true } | { error: string }> {
+  try {
+    await requireAuthRole(['admin', 'pm'], 'Only PM/Admin can write a note on a request line')
+    const supabase = await createClient()
+
+    const { error } = await supabase.rpc('pr_item_set_pending_note', { p_item_id: itemId, p_note: note })
+    if (error) throw new Error(error.message)
+
+    revalidatePath('/dashboard/procurement/requests')
+    revalidatePath(`/dashboard/procurement/requests/${requestId}`)
+    return { ok: true }
+  } catch (error) {
+    return { error: translatePrError(error instanceof Error ? error.message : 'Failed to save the note') }
+  }
+}

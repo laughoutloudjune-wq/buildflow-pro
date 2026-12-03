@@ -34,32 +34,46 @@ export default function PurchaseRequestSettleModal({
   const [reason, setReason] = useState<SettlementReason>('cancelled')
   const [note, setNote] = useState('')
 
-  const item = useMemo(
-    () => (request.purchase_request_items || []).find((i) => i.id === onlyItemId && i.line_status === 'open'),
+  // One line (its own "ปิดรายการ") or every line still waiting to be ordered.
+  const lines = useMemo(
+    () =>
+      (request.purchase_request_items || [])
+        .filter((i) => i.line_status === 'open' && (!onlyItemId || i.id === onlyItemId))
+        .map((i) => {
+          const asked = Number(i.quantity_requested || 0)
+          const unit = i.unit || i.material_types?.unit || ''
+          const liveLinks = (i.fulfillment?.links || []).filter((l) => l.poStatus !== 'cancelled')
+          // Subtracting is only honest when every PO line is in the request line's own unit.
+          const sameUnit = liveLinks.every((l) => !l.unit || l.unit === unit)
+          const onPos = sameUnit ? liveLinks.reduce((sum, l) => sum + l.allocated, 0) : 0
+          const remaining = sameUnit ? Math.max(0, Math.round((asked - onPos) * 10000) / 10000) : asked
+          return { item: i, asked, unit, liveLinks, sameUnit, remaining }
+        }),
     [request.purchase_request_items, onlyItemId]
   )
-
-  const asked = Number(item?.quantity_requested || 0)
-  const unit = item?.unit || item?.material_types?.unit || ''
-  const liveLinks = (item?.fulfillment?.links || []).filter((l) => l.poStatus !== 'cancelled')
-  // Subtracting is only honest when every PO line is in the request line's own unit.
-  const sameUnit = liveLinks.every((l) => !l.unit || l.unit === unit)
-  const onPos = sameUnit ? liveLinks.reduce((sum, l) => sum + l.allocated, 0) : 0
-  const remaining = sameUnit ? Math.max(0, Math.round((asked - onPos) * 10000) / 10000) : asked
+  const single = onlyItemId ? lines[0] : undefined
+  const item = single?.item
+  const asked = single?.asked ?? 0
+  const unit = single?.unit ?? ''
+  const liveLinks = single?.liveLinks ?? []
+  const sameUnit = single?.sameUnit ?? true
+  const remaining = single?.remaining ?? 0
   const [cashQty, setCashQty] = useState(String(remaining))
 
   const cashQtyValid = Number(cashQty) > 0
-  const canSubmit = Boolean(item) && (reason === 'cancelled' || cashQtyValid)
+  const canSubmit = lines.length > 0 && (reason === 'cancelled' || !single || cashQtyValid)
 
   function handleSubmit() {
-    if (!item) return
-    const quantity = reason === 'ordered' ? Number(cashQty) : remaining > 0 ? remaining : asked
+    if (lines.length === 0) return
     startTransition(async () => {
       const result = await settlePurchaseRequestItems({
         purchase_request_id: request.id,
         reason,
         note,
-        items: [{ purchase_request_item_id: item.id, quantity }],
+        items: lines.map((l) => ({
+          purchase_request_item_id: l.item.id,
+          quantity: single && reason === 'ordered' ? Number(cashQty) : l.remaining > 0 ? l.remaining : l.asked,
+        })),
       })
       if ('error' in result) {
         toast.error(result.error)
@@ -73,11 +87,21 @@ export default function PurchaseRequestSettleModal({
   const fmt = (n: number) => n.toLocaleString('th-TH')
 
   return (
-    <Modal isOpen onClose={onClose} title={`ปิดรายการ: ${item?.material_types?.name || ''}`} panelClassName="max-w-lg">
-      {!item ? (
+    <Modal isOpen onClose={onClose} title={single ? `ปิดรายการ: ${item?.material_types?.name || ''}` : 'ปิดรายการที่ยังไม่ได้สั่งทั้งหมด'} panelClassName="max-w-lg">
+      {lines.length === 0 ? (
         <p className="rounded-lg bg-slate-50 p-4 text-center text-sm text-slate-500">รายการนี้ถูกจัดการไปแล้ว</p>
       ) : (
         <div className="space-y-4">
+          {!single && (
+            <ul className="space-y-1 rounded-lg bg-slate-50 p-3 text-sm text-slate-800">
+              {lines.map((l) => (
+                <li key={l.item.id}>
+                  {l.item.material_types?.name || '-'} · ยังไม่ได้สั่ง <b>{fmt(l.remaining)}</b> {l.unit}
+                </li>
+              ))}
+            </ul>
+          )}
+          {single && (
           <div className="space-y-1 rounded-lg bg-slate-50 p-3 text-sm">
             <p className="text-slate-800">
               ขอไว้ <b>{fmt(asked)}</b> {unit}
@@ -101,6 +125,7 @@ export default function PurchaseRequestSettleModal({
               <p className="text-amber-700">PO ใช้หน่วยต่างจากที่ขอ จึงคำนวณยอดที่เหลือให้ไม่ได้</p>
             )}
           </div>
+          )}
 
           <div className="space-y-2">
             {(
@@ -130,7 +155,7 @@ export default function PurchaseRequestSettleModal({
             ))}
           </div>
 
-          {reason === 'ordered' && (
+          {reason === 'ordered' && single && (
             <div>
               <label className="mb-1 block text-sm font-medium text-slate-700">ซื้อเงินสดไปกี่ {unit || 'หน่วย'}</label>
               <input
