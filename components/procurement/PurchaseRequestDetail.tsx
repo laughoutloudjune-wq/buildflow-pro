@@ -15,6 +15,7 @@ import {
 } from '@/actions/procurement-actions'
 import PurchaseRequestDocActions from '@/components/procurement/PurchaseRequestDocActions'
 import PurchaseRequestForm from '@/components/procurement/PurchaseRequestForm'
+import ConfirmDialog from '@/components/ui/ConfirmDialog'
 import PurchaseRequestSettleModal from '@/components/procurement/PurchaseRequestSettleModal'
 import RequestPoLinkSheet from '@/components/procurement/RequestPoLinkSheet'
 import { unlinkRequestFromOrder } from '@/actions/procurement/request-links'
@@ -237,6 +238,9 @@ export default function PurchaseRequestDetail({
   // initializer runs exactly once per mount, which is an input it can track.
   const [now] = useState(() => Date.now())
   const [flagFilter, setFlagFilter] = useState<RequestLineFlag | null>(null)
+  // While some lines still need ordering, lines that already have a PO are
+  // tucked away so only what is left to order shows. "แสดงทั้งหมด" brings them back.
+  const [showOrdered, setShowOrdered] = useState(false)
   const [boqCheck, setBoqCheck] = useState<Awaited<ReturnType<typeof getBoqCheckForPurchaseRequest>> | null>(null)
 
   const [conversions, setConversions] = useState<UnitConversions>({})
@@ -312,15 +316,24 @@ export default function PurchaseRequestDetail({
     })
   }
 
-  function handleUndoSettlement(settlementId: string) {
+  // Undo asks first: null = closed, otherwise the settlement ids it will reopen
+  // (one line, or every hand-closed line for "ย้อนกลับทั้งใบ").
+  const [undoIds, setUndoIds] = useState<{ ids: string[]; hasPo: boolean } | null>(null)
+
+  function handleUndoSettlements(ids: string[]) {
     startTransition(async () => {
-      const result = await undoPurchaseRequestItemSettlement(settlementId, request.id)
-      if ('error' in result) {
-        toast.error(result.error)
-        return
+      for (const id of ids) {
+        const result = await undoPurchaseRequestItemSettlement(id, request.id)
+        if ('error' in result) {
+          toast.error(result.error)
+          setUndoIds(null)
+          onChanged()
+          return
+        }
       }
+      setUndoIds(null)
       onChanged()
-      toast.success('คืนจำนวนกลับเข้าคำขอแล้ว')
+      toast.success(ids.length > 1 ? `ย้อนกลับ ${ids.length} รายการแล้ว` : 'ย้อนกลับแล้ว รายการกลับมาเปิดอีกครั้ง')
     })
   }
 
@@ -336,6 +349,10 @@ export default function PurchaseRequestDetail({
     })
   }
 
+  const allItems = request.purchase_request_items || []
+  const orderedCount = allItems.filter((i) => i.line_status === 'ordered' || i.line_status === 'arrived').length
+  const openCount = allItems.filter((i) => i.line_status === 'open').length
+  const hideOrdered = openCount > 0 && !showOrdered && !flagFilter
   const canChangeLines = request.status === 'approved' || request.status === 'ordered'
 
   return (
@@ -417,9 +434,36 @@ export default function PurchaseRequestDetail({
       )}
 
       <div className="space-y-3">
-        <h3 className="text-sm font-semibold text-slate-700">รายการวัสดุ</h3>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold text-slate-700">รายการวัสดุ</h3>
+          {orderedCount > 0 && openCount > 0 && !flagFilter && (
+            <button
+              type="button"
+              onClick={() => setShowOrdered((v) => !v)}
+              className="text-xs font-medium text-indigo-600 hover:text-indigo-800"
+            >
+              {showOrdered ? 'ซ่อนรายการที่มี PO แล้ว' : `มี PO แล้ว ${orderedCount} รายการถูกซ่อนไว้ · แสดงทั้งหมด`}
+            </button>
+          )}
+          {canChangeLines && (request.status === 'approved' || request.status === 'ordered') && (() => {
+            const ids = (request.purchase_request_items || [])
+              .filter((i) => i.line_status === 'closed')
+              .flatMap((i) => (i.purchase_request_item_settlements || []).map((st) => st.id))
+            return ids.length > 1 ? (
+              <button
+                type="button"
+                onClick={() => setUndoIds({ ids, hasPo: false })}
+                disabled={isPending}
+                className="inline-flex items-center gap-1 text-xs font-medium text-indigo-600 hover:text-indigo-800 disabled:opacity-50"
+              >
+                <Undo2 className="h-3 w-3" /> ย้อนกลับทั้งใบ ({ids.length} รายการ)
+              </button>
+            ) : null
+          })()}
+        </div>
         {(request.purchase_request_items || [])
           .filter((item) => !flagFilter || lineHasFlag(compareRequestLine(request, item, now), flagFilter))
+          .filter((item) => !hideOrdered || !(item.line_status === 'ordered' || item.line_status === 'arrived'))
           .map((item) => {
             const closed = closedState(request, item)
             const settlements = item.purchase_request_item_settlements || []
@@ -593,14 +637,14 @@ export default function PurchaseRequestDetail({
                     </span>
                     {settlement.note && <span>({settlement.note})</span>}
                     <span>โดย {settlement.settler?.full_name || settlement.settler?.email || '-'}</span>
-                    {request.status === 'approved' && (
+                    {(request.status === 'approved' || request.status === 'ordered') && (
                       <button
                         type="button"
-                        onClick={() => handleUndoSettlement(settlement.id)}
+                        onClick={() => setUndoIds({ ids: [settlement.id], hasPo: poLinks.length > 0 })}
                         disabled={isPending}
                         className="inline-flex items-center gap-1 font-medium text-indigo-600 hover:text-indigo-800 disabled:opacity-50"
                       >
-                        <Undo2 className="h-3 w-3" /> ยกเลิก
+                        <Undo2 className="h-3 w-3" /> ย้อนกลับ
                       </button>
                     )}
                   </div>
@@ -713,6 +757,24 @@ export default function PurchaseRequestDetail({
           }}
         />
       )}
+
+      <ConfirmDialog
+        isOpen={undoIds !== null}
+        title="ย้อนกลับการปิดรายการ"
+        message={
+          (undoIds && undoIds.ids.length > 1
+            ? `รายการที่ปิดด้วยมือ ${undoIds.ids.length} รายการจะกลับมาเป็นรอซื้ออีกครั้ง`
+            : 'รายการนี้จะกลับมาเป็นรอซื้ออีกครั้ง') +
+          (undoIds?.hasPo ? ' (รายการนี้มี PO ผูกอยู่แล้ว ตรวจว่าไม่ซื้อซ้ำ)' : '') +
+          ' ย้อนกลับได้จนกว่าจะรับของ'
+        }
+        confirmLabel="ย้อนกลับ"
+        cancelLabel="ไม่ย้อน"
+        tone="primary"
+        busy={isPending}
+        onConfirm={() => undoIds && handleUndoSettlements(undoIds.ids)}
+        onCancel={() => setUndoIds(null)}
+      />
 
       {linkSheet && (
         <RequestPoLinkSheet

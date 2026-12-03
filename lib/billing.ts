@@ -1,5 +1,22 @@
 import { addDaysStr, latestPct } from '@/lib/weekly-plan'
 
+type BillingOrderFields = { billing_date?: string | null; created_at?: string | null; doc_no?: string | number | null }
+
+/**
+ * Chronological order of two bills. Bills are dated by day, so two bills for
+ * one job can share a billing_date; ties fall back to when each was created
+ * and then to the document number, so "the latest bill" never depends on the
+ * order the database happened to return rows in.
+ */
+export function compareBillingChrono(a: BillingOrderFields, b: BillingOrderFields): number {
+  const t = (v: string | null | undefined) => (v ? new Date(v).getTime() || 0 : 0)
+  const byDate = t(a.billing_date || a.created_at) - t(b.billing_date || b.created_at)
+  if (byDate !== 0) return byDate
+  const byCreated = t(a.created_at) - t(b.created_at)
+  if (byCreated !== 0) return byCreated
+  return (Number(a.doc_no) || 0) - (Number(b.doc_no) || 0)
+}
+
 export type BillingRequestType = 'progress' | 'extra_work'
 export type BillingAdjustmentType = 'addition' | 'deduction'
 
