@@ -32,7 +32,7 @@ import { getUnitConversions } from '@/actions/procurement/unit-conversions'
 import UnitConversionNote from '@/components/procurement/UnitConversionNote'
 import LearnMaterialUnit from '@/components/procurement/LearnMaterialUnit'
 import { isPlaceholderUnit } from '@/lib/materials/unit-suggest'
-import { toBaseQty, type UnitConversions } from '@/lib/procurement/units'
+import { toBaseQty, unitFactor, type UnitConversions } from '@/lib/procurement/units'
 import BoqCheckPanel, { type BoqCheckLine } from '@/components/procurement/BoqCheckPanel'
 import PurchasePurposePicker, { usePurchasePurpose } from '@/components/procurement/PurchasePurposePicker'
 import type { ControlScope } from '@/lib/procurement/boqControl'
@@ -112,6 +112,10 @@ type Line = {
   /** The supplier's unit for this line, when it isn't the material's own
    * (e.g. bought by the bundle, stocked by the metre). Blank = material unit. */
   unit?: string
+  /** The unit the typed quantity is currently written in. Changing the unit
+   * box re-expresses the quantity from this unit into the new one (when the
+   * conversion is known) so "48 หลอด" becomes "2 ลัง", not "48 ลัง". */
+  settled_unit?: string
   purchase_request_item_id: string | null
   /** Breakdown of this line across purchase request lines, when it
    * consolidates several of them (or was built by the combine picker). The
@@ -1210,6 +1214,47 @@ const PurchaseOrderForm = forwardRef<PurchaseOrderFormHandle, {
     return { ...patch, closes_request_line: differsFromRequestUnit(next) }
   }
 
+  /** The unit a line's quantity is written in right now, for a line nobody
+   * has re-united yet: a line prefilled from a request carries the request's
+   * quantity, so it is in the request's unit. */
+  function settledUnitOf(line: Line): string {
+    if (line.settled_unit != null) return line.settled_unit
+    const src = line.purchase_request_item_id ? requestLines[line.purchase_request_item_id] : undefined
+    if (src?.unit && src.unit.trim() && src.unit.trim() !== 'unit') return src.unit.trim()
+    return catalogUnit(line)
+  }
+
+  /** When the unit box loses focus: express the quantity in the new unit
+   * (48 หลอด -> 2 ลัง) if both units' conversions are known; otherwise leave
+   * the number alone (the conversion note asks for the missing factor).
+   * Done on blur, not per keystroke, so half-typed units never convert. */
+  function commitUnit(index: number) {
+    const line = lines[index]
+    if (!line || readOnly) return
+    const master = catalogUnit(line)
+    const from = settledUnitOf(line)
+    const to = materialUnit(line)
+    if (!to || to === from) return
+    // Only a freshly prefilled request line holds a quantity in a unit the
+    // user did not type. Saved lines and hand-added lines keep what was typed.
+    const prefilledFromRequest = !line.id && Boolean(line.purchase_request_item_id || line.allocations)
+    if (!prefilledFromRequest) {
+      updateLine(index, { settled_unit: to })
+      return
+    }
+    const fFrom = unitFactor(conversions, line.material_type_id, master, from)
+    const fTo = unitFactor(conversions, line.material_type_id, master, to)
+    const qty = Number(line.quantity_ordered)
+    const patch: Partial<Line> = { settled_unit: to }
+    // Lines that already hold received goods keep their quantity.
+    if (fFrom != null && fTo != null && fFrom !== fTo && qty > 0 && !(line.quantity_received > 0)) {
+      const converted = String(Math.round(((qty / fFrom) * fTo) * 10000) / 10000)
+      patch.quantity_ordered = converted
+      if (line.allocations?.length === 1) patch.allocations = [{ ...line.allocations[0], quantity: converted }]
+    }
+    updateLine(index, patch)
+  }
+
   /** Edit one slice of a consolidated line; the line's quantity follows as
    * the sum of its slices. */
   function updateAllocation(lineIndex: number, allocIndex: number, quantity: string) {
@@ -2220,6 +2265,7 @@ const PurchaseOrderForm = forwardRef<PurchaseOrderFormHandle, {
                           <input
                             value={line.unit ?? ''}
                             onChange={(e) => updateLine(i, { unit: e.target.value })}
+                            onBlur={() => commitUnit(i)}
                             placeholder={catalogUnit(line) || 'หน่วย'}
                             aria-label="หน่วยของผู้ขาย"
                             title="หน่วยที่ผู้ขายขาย (เว้นว่างถ้าเหมือนหน่วยของวัสดุ)"
@@ -2272,12 +2318,26 @@ const PurchaseOrderForm = forwardRef<PurchaseOrderFormHandle, {
                           const last = line.material_type_id ? lastPrices[line.material_type_id] : undefined
                           if (!last) return null
                           const current = Number(line.unit_price) || 0
-                          const diff = current - last.unitPrice
-                          const pct = last.unitPrice > 0 ? (diff / last.unitPrice) * 100 : 0
+                          // Compare per the same unit: last price is per the unit it
+                          // was bought in, this line is per its own unit.
+                          const master = catalogUnit(line)
+                          const fLast = unitFactor(conversions, line.material_type_id, master, last.unit)
+                          const fLine = unitFactor(conversions, line.material_type_id, master, materialUnit(line))
+                          const sameUnit = (last.unit?.trim() || master) === materialUnit(line)
+                          const lastInLineUnit = sameUnit ? last.unitPrice : fLast != null && fLine != null ? (last.unitPrice * fLast) / fLine : null
+                          if (lastInLineUnit == null) {
+                            return (
+                              <div className="mt-1 text-right text-[10px] text-slate-400">
+                                ครั้งก่อน ฿{formatMoney(last.unitPrice)}/{last.unit?.trim() || master} (ต่างหน่วย เทียบไม่ได้)
+                              </div>
+                            )
+                          }
+                          const diff = current - lastInLineUnit
+                          const pct = lastInLineUnit > 0 ? (diff / lastInLineUnit) * 100 : 0
                           const tone = diff > 0 ? 'text-rose-600' : diff < 0 ? 'text-emerald-600' : 'text-slate-400'
                           return (
                             <div className={`mt-1 text-right text-[10px] ${tone}`}>
-                              ครั้งก่อน ฿{formatMoney(last.unitPrice)}
+                              ครั้งก่อน ฿{formatMoney(lastInLineUnit)}
                               {current > 0 && diff !== 0 && (
                                 <>
                                   {' '}

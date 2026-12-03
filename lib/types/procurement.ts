@@ -401,6 +401,8 @@ export type PurchaseOrderInput = {
 
 export type LastMaterialOrderPrice = {
   unitPrice: number
+  /** The unit that price is per; null = the material's own (master) unit. */
+  unit: string | null
   orderDate: string
   poNo: number
   purchaseOrderId: string
