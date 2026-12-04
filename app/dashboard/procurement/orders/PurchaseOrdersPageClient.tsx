@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useMemo, useState } from 'react'
-import { useUrlNumber, useUrlState, useSkipFirstEffect, useUrlString } from '@/lib/use-url-state'
+import { useUrlNumber, useUrlState, useSkipFirstEffect, useUrlString, useUrlFlag } from '@/lib/use-url-state'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { ArrowDown, ArrowUp, ArrowUpDown, Copy, Layers, Loader2, PackageCheck, Plus, Trash2 } from 'lucide-react'
@@ -102,6 +102,7 @@ export default function PurchaseOrdersPageClient({
   const [companyFilter, setCompanyFilter] = useUrlString('company', '')
   const [dateFrom, setDateFrom] = useUrlString('from', '')
   const [dateTo, setDateTo] = useUrlString('to', '')
+  const [onlyWaiting, setOnlyWaiting] = useUrlFlag('waiting', false)
   const [sortKey, setSortKey] = useUrlState<SortKey>('sort', 'date')
   const [sortDir, setSortDir] = useUrlState<'asc' | 'desc'>('dir', 'desc', ['asc', 'desc'] as const)
   const sort = { key: sortKey, direction: sortDir }
@@ -115,7 +116,7 @@ export default function PurchaseOrdersPageClient({
 
   useSkipFirstEffect(() => {
     setPage(1)
-  }, [search, supplierFilter, projectFilter, companyFilter, dateFrom, dateTo])
+  }, [search, supplierFilter, projectFilter, companyFilter, dateFrom, dateTo, onlyWaiting])
 
   function toggleSort(key: SortKey) {
     setSort((prev) => (prev.key === key ? { key, direction: prev.direction === 'asc' ? 'desc' : 'asc' } : { key, direction: 'asc' }))
@@ -128,6 +129,7 @@ export default function PurchaseOrdersPageClient({
     setCompanyFilter('')
     setDateFrom('')
     setDateTo('')
+    setOnlyWaiting(false)
   }
 
   const supplierOptions = useMemo(
@@ -143,10 +145,18 @@ export default function PurchaseOrdersPageClient({
     [orders, collator]
   )
 
+  // Not received yet = sent and waiting for goods, or only partly received.
+  // Counted over every PO (ignoring the other filters) so the number is stable.
+  const waitingCount = useMemo(
+    () => orders.filter((o) => o.status === 'sent' || o.status === 'partially_received').length,
+    [orders]
+  )
+
   const rows = useMemo(() => {
     const q = search.trim().toLowerCase()
     let result = orders
 
+    if (onlyWaiting) result = result.filter((o) => o.status === 'sent' || o.status === 'partially_received')
     if (supplierFilter) result = result.filter((o) => o.suppliers?.name === supplierFilter)
     if (projectFilter) result = result.filter((o) => o.projects?.name === projectFilter)
     if (companyFilter) result = result.filter((o) => o.companies?.name === companyFilter)
@@ -191,7 +201,7 @@ export default function PurchaseOrdersPageClient({
           return 0
       }
     })
-  }, [orders, search, supplierFilter, projectFilter, companyFilter, dateFrom, dateTo, sort, collator])
+  }, [orders, search, supplierFilter, projectFilter, companyFilter, dateFrom, dateTo, onlyWaiting, sort, collator])
 
   const { pageCount, currentPage, pagedRows } = usePagedRows(rows, page, PAGE_SIZE)
 
@@ -271,6 +281,22 @@ export default function PurchaseOrdersPageClient({
         }
       />
 
+      <div>
+        <button
+          type="button"
+          onClick={() => setOnlyWaiting(!onlyWaiting)}
+          aria-pressed={onlyWaiting}
+          title="กดเพื่อแสดงเฉพาะใบสั่งซื้อที่ยังรับของไม่ครบ"
+          className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-sm font-medium transition-colors ${
+            onlyWaiting
+              ? 'border-indigo-600 bg-indigo-600 text-white'
+              : 'border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100'
+          }`}
+        >
+          <PackageCheck className="h-3.5 w-3.5" />
+          ยังไม่ได้รับของ <span className="font-semibold">{waitingCount}</span> ใบ
+        </button>
+      </div>
 
       <PageToolbar
         search={{ value: search, onChange: setSearch, placeholder: 'ค้นหาเลขที่ PO / ผู้จำหน่าย / โครงการ / วัสดุ' }}
@@ -279,6 +305,7 @@ export default function PurchaseOrdersPageClient({
           ...(supplierFilter ? [{ label: supplierFilter, onRemove: () => setSupplierFilter('') }] : []),
           ...(projectFilter ? [{ label: projectFilter, onRemove: () => setProjectFilter('') }] : []),
           ...(companyFilter ? [{ label: companyFilter, onRemove: () => setCompanyFilter('') }] : []),
+          ...(onlyWaiting ? [{ label: 'ยังไม่ได้รับของ', onRemove: () => setOnlyWaiting(false) }] : []),
           ...(dateFrom || dateTo ? [{ label: `${dateHeader} ${dateFrom || '…'} – ${dateTo || '…'}`, onRemove: () => { setDateFrom(''); setDateTo('') } }] : []),
         ]}
         onReset={clearFilters}
@@ -358,9 +385,9 @@ export default function PurchaseOrdersPageClient({
                 <tr>
                   <td colSpan={10} className="p-0">
                     <EmptyState
-                      variant={search.trim() || supplierFilter || projectFilter || companyFilter || dateFrom || dateTo ? 'no-results' : 'empty'}
-                      title={search.trim() || supplierFilter || projectFilter || companyFilter || dateFrom || dateTo ? 'ไม่พบใบสั่งซื้อตามตัวกรองนี้' : 'ยังไม่มีใบสั่งซื้อ'}
-                      description={search.trim() || supplierFilter || projectFilter || companyFilter || dateFrom || dateTo ? 'ลองเปลี่ยนหรือล้างตัวกรอง' : 'กด "สร้างใบสั่งซื้อ" หรือ "รวมคำขอซื้อ" เพื่อเริ่มต้น'}
+                      variant={search.trim() || supplierFilter || projectFilter || companyFilter || dateFrom || dateTo || onlyWaiting ? 'no-results' : 'empty'}
+                      title={search.trim() || supplierFilter || projectFilter || companyFilter || dateFrom || dateTo || onlyWaiting ? 'ไม่พบใบสั่งซื้อตามตัวกรองนี้' : 'ยังไม่มีใบสั่งซื้อ'}
+                      description={search.trim() || supplierFilter || projectFilter || companyFilter || dateFrom || dateTo || onlyWaiting ? 'ลองเปลี่ยนหรือล้างตัวกรอง' : 'กด "สร้างใบสั่งซื้อ" หรือ "รวมคำขอซื้อ" เพื่อเริ่มต้น'}
                     />
                   </td>
                 </tr>
