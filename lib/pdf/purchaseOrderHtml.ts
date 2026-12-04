@@ -129,28 +129,45 @@ export type PurchaseOrderBoqCheck = {
   existingOverrides: BoqCheckOverride[]
 }
 
+/** Lines that actually have a BOQ quantity to compare against. The internal
+ * print leaves out everything else (June, 2026-12-04: it wasted paper). */
+function boqComparableLines(boqCheck: PurchaseOrderBoqCheck | null | undefined): BoqCheckLine[] {
+  if (!boqCheck || boqCheck.isOutsideBoq) return []
+  return boqCheck.lines.filter((line) => line.plannedQty > 0)
+}
+
+/** A line bought for the store (stock): its own project is the store, or it
+ * inherits a store PO, or it is meant to unload at the store. Stock has no
+ * BOQ to compare to, so the internal print shows no trail or BOQ row for it. */
+function isStoreLine(order: PurchaseOrder, item: PurchaseOrderItem): boolean {
+  if (item.projects?.kind) return item.projects.kind === 'store'
+  if (order.projects?.kind === 'store') return true
+  return item.intended_destination === 'store'
+}
+
+/** Material ids of the lines that stay in the BOQ comparison: not for the store. */
+function nonStoreMaterialIds(order: PurchaseOrder): Set<number> {
+  const ids = new Set<number>()
+  for (const it of order.purchase_order_items || []) {
+    if (it.material_type_id != null && !isStoreLine(order, it)) ids.add(it.material_type_id as number)
+  }
+  return ids
+}
+
 /** Same table the on-screen BoqCheckPanel shows, so the paper being signed
  * carries the same numbers as the screen (BOQ_CONTROL_PLAN.md 9.4). Renders
  * every PO line with its BOQ quantity (internal copy only), flagging over-BOQ. */
 function boqCheckBlock(
+  order: PurchaseOrder,
   boqCheck: PurchaseOrderBoqCheck | null | undefined,
   outsideBoqReason: string | null,
   past: PastOrdersForMaterial[] | null | undefined
 ): string {
-  if (!boqCheck) return ''
-  if (boqCheck.isOutsideBoq) {
-    return `
-      <div class="table-card" style="padding:8px 10px; font-size:9.5px; color:${c.muted};">
-        ใบสั่งซื้อนี้ทำเครื่องหมายว่า &quot;ซื้อนอก BOQ&quot; (พื้นที่ส่วนกลาง / ของใช้สำนักงาน / เครื่องจักร ฯลฯ) - ไม่นำมาเทียบกับ BOQ
-        ${outsideBoqReason ? `<br /><strong>เหตุผล:</strong> ${esc(outsideBoqReason)}` : ''}
-      </div>`
-  }
-  if (boqCheck.lines.length === 0) {
-    return `
-      <div class="table-card" style="padding:8px 10px; font-size:9.5px; color:${c.muted};">
-        เทียบ BOQ ไม่ได้ - ใบสั่งซื้อนี้ยังไม่ระบุแปลง${boqCheck.scopeLabel ? ` (${esc(boqCheck.scopeLabel)})` : ''}
-      </div>`
-  }
+  // Nothing to compare against the BOQ (outside-BOQ PO, no plots, or no BOQ
+  // quantity on any line): print no section at all.
+  const keep = nonStoreMaterialIds(order)
+  const comparable = boqComparableLines(boqCheck).filter((l) => keep.has(l.materialTypeId))
+  if (!boqCheck || comparable.length === 0) return ''
 
   // Every line is listed, within budget or not: the reader of the internal
   // copy needs the planned quantity next to what is being ordered, and an
@@ -159,7 +176,7 @@ function boqCheckBlock(
   // The "ordered before" figure comes from the purchase orders' own plots (same
   // as the trail above), not from the request-weighted BOQ rollup.
   const pastByMaterial = new Map((past || []).map((p) => [p.materialTypeId, p]))
-  const lines = boqCheck.lines.map((line) => {
+  const lines = comparable.map((line) => {
     const p = pastByMaterial.get(line.materialTypeId)
     if (!p || line.unconverted) return line
     return { ...line, alreadyQty: p.totalQty, totalAfter: p.totalQty + line.thisDocQty }
@@ -269,8 +286,15 @@ function plotRanges(names: string[]): string {
  * is read from the purchase orders (their assigned plots and quantities); the
  * request a line came from shows only as its PR number. Shown whether or not the
  * material has a BOQ line. */
-function pastOrdersBlock(order: PurchaseOrder, past: PastOrdersForMaterial[] | null | undefined): string {
+function pastOrdersBlock(
+  order: PurchaseOrder,
+  past: PastOrdersForMaterial[] | null | undefined,
+  boqCheck: PurchaseOrderBoqCheck | null | undefined
+): string {
   if (!past) return ''
+  // Only materials that have a BOQ quantity; the rest have nothing to compare.
+  const keep = nonStoreMaterialIds(order)
+  const withBoq = new Set(boqComparableLines(boqCheck).map((l) => l.materialTypeId).filter((id) => keep.has(id)))
   const byMaterial = new Map(past.map((p) => [p.materialTypeId, p]))
   const thisQty = new Map<number, { qty: number; unit: string }>()
   for (const it of order.purchase_order_items || []) {
@@ -283,7 +307,7 @@ function pastOrdersBlock(order: PurchaseOrder, past: PastOrdersForMaterial[] | n
   const body = (order.purchase_order_items || [])
     .filter((it) => {
       const id = it.material_type_id
-      if (id == null || seen.has(id)) return false
+      if (id == null || seen.has(id) || !withBoq.has(id)) return false
       seen.add(id)
       return true
     })
@@ -300,9 +324,7 @@ function pastOrdersBlock(order: PurchaseOrder, past: PastOrdersForMaterial[] | n
             <span style="font-weight:400; color:${c.muted};"> · ใบนี้ ${qty(mine?.qty ?? 0)} ${esc(mine?.unit || '')}${plotCount > 1 ? ` ร่วม ${plotCount} แปลง` : ''}</span>
           </td>
         </tr>`
-      if (!entry || entry.myPlots.length === 0) {
-        return `<tbody>${head}<tr><td colspan="3" style="color:${c.muted};">ใบสั่งซื้อนี้ยังไม่ระบุแปลง - เทียบรายแปลงไม่ได้</td></tr></tbody>`
-      }
+      if (!entry || entry.myPlots.length === 0) return ''
 
       // Plots with the same earlier POs are one row, so eight plots read as two lines.
       const groups = new Map<string, { plots: string[]; orders: typeof entry.orders }>()
@@ -753,8 +775,8 @@ ${PAGINATE_CSS}
       </table>
     </div>
 
-    ${options.showAllocations ? pastOrdersBlock(order, options.pastOrders) : ''}
-    ${options.showAllocations ? boqCheckBlock(boqCheck, order.outside_boq_reason, options.pastOrders) : ''}
+    ${options.showAllocations ? pastOrdersBlock(order, options.pastOrders, boqCheck) : ''}
+    ${options.showAllocations ? boqCheckBlock(order, boqCheck, order.outside_boq_reason, options.pastOrders) : ''}
 
     <div class="bottom-row" data-pg-keep-with-prev>
       <div class="words-card">
