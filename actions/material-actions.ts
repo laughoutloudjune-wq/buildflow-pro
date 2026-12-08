@@ -140,6 +140,7 @@ export async function getMaterialCatalog(activeOnly = false): Promise<MaterialCa
     let query = supabase
       .from('material_types')
       .select('id, name, unit, category, current_price, price_updated_at, is_active, reorder_point, is_requestable, lead_time_days')
+      .eq('is_one_off', false)
       .order('name')
       .range(from, to)
     if (activeOnly) query = query.eq('is_active', true)
@@ -232,6 +233,38 @@ export async function createMaterialType(
   if (error) return { ok: false, error: describeMaterialSaveError(error) }
   revalidatePath('/dashboard/settings/materials')
   return { ok: true, data }
+}
+
+/** One-off PO line: the item is bought once and never joins the material list.
+ * Saved as a hidden material (is_one_off, inactive) so the PO line, print and
+ * receipts show its name like any other. Pass `id` to rename/re-unit one that
+ * already exists. */
+export async function saveOneOffMaterial(
+  name: string,
+  unit: string,
+  id?: number
+): Promise<{ ok: true; id: number } | { ok: false; error: string }> {
+  await requireAuthRole(['admin', 'pm'])
+  const supabase = await createClient()
+  const trimmedName = name.trim()
+  if (!trimmedName) return { ok: false, error: 'กรุณาใส่ชื่อรายการซื้อครั้งเดียว' }
+  const trimmedUnit = unit.trim() || 'ชิ้น'
+  if (id) {
+    const { error } = await supabase
+      .from('material_types')
+      .update({ name: trimmedName, unit: trimmedUnit })
+      .eq('id', id)
+      .eq('is_one_off', true)
+    if (error) return { ok: false, error: describeMaterialSaveError(error) }
+    return { ok: true, id }
+  }
+  const { data, error } = await supabase
+    .from('material_types')
+    .insert([{ name: trimmedName, unit: trimmedUnit, current_price: 0, is_active: false, is_one_off: true, is_requestable: false }])
+    .select('id')
+    .single()
+  if (error || !data) return { ok: false, error: error ? describeMaterialSaveError(error) : 'บันทึกไม่สำเร็จ' }
+  return { ok: true, id: data.id }
 }
 
 /** Updates name/unit/category/reorder point/requestable flag/lead time. Use
