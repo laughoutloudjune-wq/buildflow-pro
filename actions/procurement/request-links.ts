@@ -125,10 +125,9 @@ export async function getRequestLinkCandidates(
     const { data: recent, error: poError } = await supabase
       .from('purchase_orders')
       .select(ORDER_SELECT)
-      .eq('project_id', raw.project_id)
       .neq('status', 'cancelled')
       .order('created_at', { ascending: false })
-      .limit(80)
+      .limit(120)
     if (poError) throw new Error(poError.message)
 
     const orders = new Map<string, RawOrder>(((recent || []) as unknown as RawOrder[]).map((o) => [o.id, o]))
@@ -178,7 +177,7 @@ export async function searchOrdersForLink(query: string): Promise<{ orders: Link
   }
 }
 
-/** PO page: this order's lines, and the project's request lines still waiting
+/** PO page: this order's lines, and request lines from any project still waiting
  * for an order. */
 export async function getOrderLinkCandidates(
   orderId: string
@@ -195,20 +194,26 @@ export async function getOrderLinkCandidates(
     if (error) throw new Error(error.message)
     if (!po) throw new Error('Purchase order not found')
     const rawOrder = po as unknown as RawOrder & { project_id: string | null }
-    if (!rawOrder.project_id) return { order: toLinkOrder(rawOrder), lines: [] }
-
     const { data: requests, error: reqError } = await supabase
       .from('purchase_requests')
-      .select(`id, pr_no, purchase_request_items (${REQUEST_ITEM_SELECT})`)
-      .eq('project_id', rawOrder.project_id)
+      .select(`id, pr_no, project_id, projects (name), purchase_request_items (${REQUEST_ITEM_SELECT})`)
       .in('status', ['approved', 'ordered'])
       .order('created_at', { ascending: false })
-      .limit(120)
+      .limit(200)
     if (reqError) throw new Error(reqError.message)
 
-    const lines = ((requests || []) as unknown as { id: string; pr_no: string | null; purchase_request_items: RawRequestItem[] }[]).flatMap((r) =>
-      (r.purchase_request_items || []).map((i) => toLinkLine(r.id, r.pr_no, i)).filter((l): l is LinkLine => l != null)
-    )
+    // Requests from every project are offered; one from another project is tagged with its project name.
+    const lines = ((requests || []) as unknown as {
+      id: string
+      pr_no: string | null
+      project_id: string | null
+      projects: Many<{ name: string }>
+      purchase_request_items: RawRequestItem[]
+    }[]).flatMap((r) => {
+      const other = r.project_id !== rawOrder.project_id ? one(r.projects)?.name : null
+      const label = other ? `${r.pr_no ?? 'PR'} (${other})` : r.pr_no
+      return (r.purchase_request_items || []).map((i) => toLinkLine(r.id, label, i)).filter((l): l is LinkLine => l != null)
+    })
     return { order: toLinkOrder(rawOrder), lines }
   } catch (error) {
     return { error: translateError(error instanceof Error ? error.message : 'โหลดข้อมูลไม่สำเร็จ') }
