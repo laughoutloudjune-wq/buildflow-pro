@@ -134,7 +134,7 @@ export async function getLastMaterialOrderPrice(
 
   let query = supabase
     .from('purchase_order_items')
-    .select('unit_price, purchase_order_id, purchase_orders!inner(po_no, order_date, status)')
+    .select('unit_price, unit, purchase_order_id, purchase_orders!inner(po_no, order_date, status)')
     .eq('material_type_id', materialTypeId)
     .order('order_date', { foreignTable: 'purchase_orders', ascending: false })
     .limit(10)
@@ -146,6 +146,7 @@ export async function getLastMaterialOrderPrice(
 
   type Row = {
     unit_price: number
+    unit: string | null
     purchase_order_id: string
     purchase_orders: { po_no: number; order_date: string; status: string } | { po_no: number; order_date: string; status: string }[]
   }
@@ -153,7 +154,7 @@ export async function getLastMaterialOrderPrice(
   for (const row of (data || []) as unknown as Row[]) {
     const po = Array.isArray(row.purchase_orders) ? row.purchase_orders[0] : row.purchase_orders
     if (po && po.status !== 'draft' && po.status !== 'cancelled') {
-      return { unitPrice: row.unit_price, orderDate: po.order_date, poNo: po.po_no, purchaseOrderId: row.purchase_order_id }
+      return { unitPrice: row.unit_price, unit: row.unit?.trim() || null, orderDate: po.order_date, poNo: po.po_no, purchaseOrderId: row.purchase_order_id }
     }
   }
   return null

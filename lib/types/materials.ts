@@ -16,6 +16,7 @@ export type MaterialType = {
    * receiving still counts, but stock_request_create refuses to withdraw
    * these. Defaults to true; most of the catalog is discretely trackable. */
   is_requestable: boolean
+  is_one_off?: boolean
   /** Days between placing an order and receiving this material - shown to
    * the PM at purchase-request approval time so they can judge whether the
    * requested need-by date is still achievable. Auto-overwritten by
