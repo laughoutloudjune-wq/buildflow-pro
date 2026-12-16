@@ -1,3 +1,5 @@
+import { MORE_TOURS } from './more-definitions'
+
 /**
  * All in-app walkthrough text lives here, so wording can change without
  * touching the screens.
@@ -13,7 +15,12 @@
  * steps (tagged ใหม่) once; the "?" button still replays everything.
  */
 export type TourStep = {
+  /** An element with data-tour="<target>". */
   target?: string
+  /** Or: a button, link, tab, label or heading whose visible text contains this. */
+  text?: string
+  /** Or: any CSS selector. */
+  selector?: string
   title: string
   body: string
   /** Only for these roles (admin, pm, foreman, accountant, ...). */
@@ -26,12 +33,23 @@ export type TourDef = {
   id: string
   title: string
   version: number
+  /** Starts on pages whose address matches (e.g. "^/dashboard/stock$"). */
+  path?: string
+  /** Starts when a popup whose title matches opens; its steps look inside that popup. */
+  dialog?: string
+  /** A useTour screen that lives inside a popup, so it may start while one is open. */
+  inPopup?: boolean
   steps: TourStep[]
+}
+
+/** Where a step points, for the engine. */
+export function hasAnchor(s: TourStep) {
+  return Boolean(s.target || s.text || s.selector)
 }
 
 const OFFICE = ['admin', 'pm']
 
-export const TOURS: Record<string, TourDef> = {
+const BASE_TOURS: Record<string, TourDef> = {
   menu: {
     id: 'menu',
     title: 'เมนูใหม่',
@@ -145,6 +163,7 @@ export const TOURS: Record<string, TourDef> = {
   'pr-detail': {
     id: 'pr-detail',
     title: 'คำขอซื้อ (PR)',
+    inPopup: true,
     version: 1,
     steps: [
       { target: 'pr-hidden', title: 'รายการที่สั่งแล้วถูกซ่อน', body: 'ระหว่างที่ยังมีรายการรอสั่ง รายการที่ออก PO แล้วจะถูกซ่อนไว้ กดตรงนี้เพื่อดูครบทุกรายการ' },
@@ -166,6 +185,7 @@ export const TOURS: Record<string, TourDef> = {
   'material-shop': {
     id: 'material-shop',
     title: 'หน้าต่างเลือกวัสดุ',
+    inPopup: true,
     version: 1,
     steps: [
       { target: 'shop-search', title: 'ค้นหาแบบไม่ต้องเป๊ะ', body: 'พิมพ์คำไหนก่อนก็ได้ ไม่ใส่วรรณยุกต์ พิมพ์ผิดนิดหน่อย หรือลืมเปลี่ยนภาษา (mikp = ทราย) ก็ยังหาเจอ' },
@@ -175,3 +195,6 @@ export const TOURS: Record<string, TourDef> = {
     ],
   },
 }
+
+
+export const TOURS: Record<string, TourDef> = { ...BASE_TOURS, ...MORE_TOURS }

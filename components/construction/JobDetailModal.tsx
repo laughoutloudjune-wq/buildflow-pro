@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import Modal from '@/components/ui/Modal'
+import { useTour } from '@/components/tour/TourProvider'
 import { Button } from '@/components/ui/Button'
 import { useToast } from '@/components/ui/Toast'
 import { getJobProgressHistory } from '@/actions/billing-actions'
@@ -40,6 +41,7 @@ export default function JobDetailModal({
   onSavePrice: (jobId: string, price: number | null) => void
   onClose: () => void
 }) {
+  useTour('popup-job')
   const toast = useToast()
   const [history, setHistory] = useState<{ jobId: string; rows: ProgressHistoryItem[] } | null>(null)
   const [siblings, setSiblings] = useState<{ jobId: string; rows: SiblingJob[] } | null>(null)

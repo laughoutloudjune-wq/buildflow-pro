@@ -2,22 +2,24 @@
 
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { usePathname } from 'next/navigation'
 import { HelpCircle, X } from 'lucide-react'
-import { TOURS, type TourDef, type TourStep } from '@/lib/tours/definitions'
+import { TOURS, hasAnchor, type TourDef, type TourStep } from '@/lib/tours/definitions'
 
 /**
- * In-app walkthroughs. A screen (page or popup) calls useTour('<id>') while it
- * is open. The first time a person sees that screen the tour starts by itself;
- * after they finish or skip it, only the "?" button (TourHelpButton) brings it
- * back. "Already seen" is kept in this browser per user, so no database
- * change was needed. See lib/tours/definitions.ts for the text and rules.
+ * In-app walkthroughs. A tour belongs to a page (its `path`), to a popup (its
+ * `dialog` title), or to a screen that calls useTour('<id>') while open. The
+ * first time a person sees that screen the tour starts by itself; after they
+ * finish or skip it, only the "?" button (TourHelpButton) brings it back.
+ * "Already seen" is kept in this browser per user, so no database change was
+ * needed. See lib/tours/definitions.ts for the text and rules.
  */
 
 type Seen = Record<string, number>
 type Active = { tour: TourDef; steps: TourStep[]; index: number; newOnly: boolean }
 
 type Ctx = {
-  registered: string[]
+  available: string[]
   register: (id: string) => () => void
   start: (id: string) => void
   isUnseen: (id: string) => boolean
@@ -26,6 +28,10 @@ type Ctx = {
 const TourContext = createContext<Ctx | null>(null)
 
 const STORAGE_PREFIX = 'buildflow.tours.v1:'
+const OVERLAY_ATTR = 'data-tour-overlay'
+
+const PATH_TOURS = Object.values(TOURS).filter((t) => t.path).map((t) => ({ id: t.id, re: new RegExp(t.path as string) }))
+const DIALOG_TOURS = Object.values(TOURS).filter((t) => t.dialog).map((t) => ({ id: t.id, re: new RegExp(t.dialog as string) }))
 
 function readSeen(userKey: string): Seen {
   try {
@@ -43,10 +49,45 @@ function writeSeen(userKey: string, seen: Seen) {
   }
 }
 
-function findTarget(target?: string): HTMLElement | null {
-  if (!target) return null
-  const all = document.querySelectorAll<HTMLElement>(`[data-tour="${CSS.escape(target)}"]`)
-  for (const el of all) if (isShown(el)) return el
+/** Open popups (our Modal renders role="dialog" aria-modal), oldest first. */
+function openDialogs(): HTMLElement[] {
+  return Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"][aria-modal="true"]')).filter(
+    (d) => !d.hasAttribute(OVERLAY_ATTR) && isShown(d)
+  )
+}
+
+function dialogTitle(d: HTMLElement) {
+  const id = d.getAttribute('aria-labelledby')
+  const el = id ? document.getElementById(id) : null
+  return (el?.textContent || d.getAttribute('aria-label') || '').trim()
+}
+
+const TEXT_CANDIDATES = 'button, a, [role="tab"], label, th, h1, h2, h3, h4, summary, legend'
+
+function norm(t: string | null | undefined) {
+  return (t || '').replace(/\s+/g, ' ').trim()
+}
+
+/** Finds what a step points at, inside the tour's popup or on the page (outside popups). */
+function findTarget(step: TourStep | undefined, tour?: TourDef): HTMLElement | null {
+  if (!step || !hasAnchor(step)) return null
+  const dialogs = openDialogs()
+  const root: ParentNode = tour?.dialog ? (dialogs[dialogs.length - 1] ?? document) : document
+  // Page tours ignore what is inside popups; popup tours look only inside
+  // theirs; screen tours (useTour) may be either, so they look everywhere.
+  const inScope = (el: HTMLElement) =>
+    !el.closest(`[${OVERLAY_ATTR}]`) && (!tour?.path || !el.closest('[role="dialog"][aria-modal="true"]'))
+  let list: HTMLElement[] = []
+  if (step.target) list = Array.from(root.querySelectorAll<HTMLElement>(`[data-tour="${CSS.escape(step.target)}"]`))
+  else if (step.selector) list = Array.from(root.querySelectorAll<HTMLElement>(step.selector))
+  else if (step.text) {
+    const want = norm(step.text)
+    list = Array.from(root.querySelectorAll<HTMLElement>(TEXT_CANDIDATES))
+      .filter((el) => norm(el.textContent).includes(want))
+      // The tightest match: a button rather than the card around it.
+      .sort((a, b) => norm(a.textContent).length - norm(b.textContent).length)
+  }
+  for (const el of list) if (inScope(el) && isShown(el)) return el
   return null
 }
 
@@ -63,8 +104,31 @@ function stepsFor(tour: TourDef, role: string | undefined, sinceVersion: number)
     (s) =>
       (!s.roles || (role != null && s.roles.includes(role))) &&
       (s.since ?? 1) > sinceVersion &&
-      (!s.target || findTarget(s.target) != null)
+      (!hasAnchor(s) || findTarget(s, tour) != null)
   )
+}
+
+/** Titles of the popups open right now; re-read when the page's DOM changes. */
+function useOpenDialogTitles() {
+  const [titles, setTitles] = useState<string[]>([])
+  useEffect(() => {
+    let frame = 0
+    const read = () => {
+      frame = 0
+      const next = openDialogs().map(dialogTitle)
+      setTitles((prev) => (prev.length === next.length && prev.every((t, i) => t === next[i]) ? prev : next))
+    }
+    const observer = new MutationObserver(() => {
+      if (!frame) frame = window.requestAnimationFrame(read)
+    })
+    observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-modal', 'role', 'class'] })
+    read()
+    return () => {
+      observer.disconnect()
+      if (frame) window.cancelAnimationFrame(frame)
+    }
+  }, [])
+  return titles
 }
 
 export function TourProvider({ userKey, role, children }: { userKey: string; role?: string; children: React.ReactNode }) {
@@ -72,6 +136,8 @@ export function TourProvider({ userKey, role, children }: { userKey: string; rol
   const [active, setActive] = useState<Active | null>(null)
   const [seen, setSeen] = useState<Seen>({})
   const seenLoaded = useRef(false)
+  const pathname = usePathname() || ''
+  const dialogTitles = useOpenDialogTitles()
 
   // localStorage only exists in the browser, so load after mount.
   useEffect(() => {
@@ -84,6 +150,18 @@ export function TourProvider({ userKey, role, children }: { userKey: string; rol
     setRegistered((r) => [...r.filter((x) => x !== id), id])
     return () => setRegistered((r) => r.filter((x) => x !== id))
   }, [])
+
+  const pathTours = useMemo(() => PATH_TOURS.filter((t) => t.re.test(pathname)).map((t) => t.id), [pathname])
+  const dialogTours = useMemo(() => {
+    const top = dialogTitles[dialogTitles.length - 1]
+    return top ? DIALOG_TOURS.filter((t) => t.re.test(top)).map((t) => t.id) : []
+  }, [dialogTitles])
+
+  // Newest/most specific last: page tours, then screens that registered, then the open popup's.
+  const available = useMemo(() => {
+    const all = [...pathTours, ...registered, ...dialogTours]
+    return all.filter((id, i) => all.indexOf(id) === i && TOURS[id])
+  }, [pathTours, registered, dialogTours])
 
   const markSeen = useCallback(
     (tour: TourDef) => {
@@ -108,9 +186,17 @@ export function TourProvider({ userKey, role, children }: { userKey: string; rol
 
   const isUnseen = useCallback((id: string) => (seen[id] ?? 0) < (TOURS[id]?.version ?? 0), [seen])
 
-  // Auto-start: the newest open screen whose tour (or newer steps) this person
-  // hasn't seen. Waits for its targets to render (data loads after mount).
-  const pending = useMemo(() => [...registered].reverse().find((id) => isUnseen(id)), [registered, isUnseen])
+  // Auto-start: an open popup's tour first; with no popup open, the new-menu
+  // tour, then the newest screen. Waits for the targets to render.
+  const pending = useMemo(() => {
+    if (dialogTitles.length > 0) {
+      const inPopup = [...dialogTours, ...[...registered].reverse().filter((id) => TOURS[id]?.inPopup)]
+      return inPopup.find((id) => isUnseen(id))
+    }
+    if (registered.includes('menu') && isUnseen('menu')) return 'menu'
+    return [...available].reverse().find((id) => isUnseen(id) && !TOURS[id].dialog)
+  }, [available, dialogTours, dialogTitles.length, registered, isUnseen])
+
   useEffect(() => {
     if (active || !pending || !seenLoaded.current) return
     const tour = TOURS[pending]
@@ -120,9 +206,11 @@ export function TourProvider({ userKey, role, children }: { userKey: string; rol
     const timer = window.setInterval(() => {
       tries += 1
       const steps = stepsFor(tour, role, since)
-      const anchored = steps.filter((s) => s.target).length
-      // Start once something to point at is on screen; give up quietly after ~12s.
-      if (anchored > 0 || (tries > 4 && steps.length > 0 && tour.steps.every((s) => !s.target))) {
+      const anchored = steps.filter(hasAnchor).length
+      const wantsAnchors = tour.steps.some(hasAnchor)
+      // Start once something to point at is on screen (data loads after the
+      // page), or after ~2s with whatever is there; give up quietly after ~12s.
+      if (steps.length > 0 && (anchored > 0 || !wantsAnchors || tries >= 5)) {
         window.clearInterval(timer)
         setActive({ tour, steps, index: 0, newOnly: since > 0 })
       } else if (tries > 30) {
@@ -132,27 +220,30 @@ export function TourProvider({ userKey, role, children }: { userKey: string; rol
     return () => window.clearInterval(timer)
   }, [active, pending, role, seen])
 
+  // The popup a tour belongs to closed: end it.
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- reacting to a popup closing outside React
+    if (active?.tour.dialog && !dialogTours.includes(active.tour.id)) setActive(null)
+  }, [active, dialogTours])
+
   const end = useCallback(() => {
     if (active) markSeen(active.tour)
     setActive(null)
   }, [active, markSeen])
 
-  const go = useCallback(
-    (delta: number) => {
-      setActive((a) => {
-        if (!a) return a
-        // Skip steps whose target disappeared since the tour started.
-        let i = a.index + delta
-        while (i >= 0 && i < a.steps.length && a.steps[i].target && !findTarget(a.steps[i].target)) i += delta
-        if (i < 0) return a
-        if (i >= a.steps.length) return null
-        return { ...a, index: i }
-      })
-    },
-    []
-  )
+  const go = useCallback((delta: number) => {
+    setActive((a) => {
+      if (!a) return a
+      // Skip steps whose target disappeared since the tour started.
+      let i = a.index + delta
+      while (i >= 0 && i < a.steps.length && hasAnchor(a.steps[i]) && !findTarget(a.steps[i], a.tour)) i += delta
+      if (i < 0) return a
+      if (i >= a.steps.length) return null
+      return { ...a, index: i }
+    })
+  }, [])
 
-  // Finishing by "next" on the last step returns null above; mark it seen.
+  // Finishing by "next" on the last step (or a popup closing) returns null; mark it seen.
   const lastTour = useRef<TourDef | null>(null)
   useEffect(() => {
     if (active) lastTour.current = active.tour
@@ -162,7 +253,7 @@ export function TourProvider({ userKey, role, children }: { userKey: string; rol
     }
   }, [active, markSeen])
 
-  const value = useMemo(() => ({ registered, register, start, isUnseen }), [registered, register, start, isUnseen])
+  const value = useMemo(() => ({ available, register, start, isUnseen }), [available, register, start, isUnseen])
 
   return (
     <TourContext.Provider value={value}>
@@ -172,7 +263,6 @@ export function TourProvider({ userKey, role, children }: { userKey: string; rol
   )
 }
 
-/** Register a screen's tour while it is open. No-op outside the provider. */
 export function useTour(id: string, enabled = true) {
   const ctx = useContext(TourContext)
   const register = ctx?.register
@@ -203,8 +293,8 @@ export function TourHelpButton({ floating = false }: { floating?: boolean }) {
     return () => document.removeEventListener('mousedown', onDown)
   }, [open])
 
-  if (!ctx || ctx.registered.length === 0) return null
-  const tours = [...ctx.registered].reverse().map((id) => TOURS[id]).filter(Boolean)
+  if (!ctx || ctx.available.length === 0) return null
+  const tours = [...ctx.available].reverse().map((id) => TOURS[id]).filter(Boolean)
   const unseen = tours.some((t) => ctx.isUnseen(t.id))
   const startOne = (id: string) => {
     setOpen(false)
@@ -259,7 +349,7 @@ function TourOverlay({ active, onNext, onBack, onClose }: { active: Active; onNe
     const bub = bubbleRef.current
     const arrow = arrowRef.current
     if (!hole || !bub || !arrow) return
-    const el = findTarget(step.target)
+    const el = findTarget(step, active.tour)
     const sheet = window.innerWidth < 640
     bub.dataset.sheet = sheet ? '1' : '0'
     if (!el) {
@@ -313,10 +403,10 @@ function TourOverlay({ active, onNext, onBack, onClose }: { active: Active; onNe
     else if (side === 'down') Object.assign(arrow.style, { bottom: '-6px', left: ax })
     else if (side === 'left') Object.assign(arrow.style, { left: '-6px', top: '18px' })
     else arrow.style.display = 'none'
-  }, [step])
+  }, [step, active.tour])
 
   useLayoutEffect(() => {
-    const el = findTarget(step.target)
+    const el = findTarget(step, active.tour)
     if (el) {
       const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
       el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: reduce ? 'auto' : 'smooth' })
@@ -326,7 +416,7 @@ function TourOverlay({ active, onNext, onBack, onClose }: { active: Active; onNe
     // Smooth scrolling and late layout: settle a few times.
     const timers = [120, 320, 650].map((ms) => window.setTimeout(place, ms))
     return () => timers.forEach((t) => window.clearTimeout(t))
-  }, [step, place])
+  }, [step, place, active.tour])
 
   useEffect(() => {
     const onMove = () => place()
@@ -364,7 +454,7 @@ function TourOverlay({ active, onNext, onBack, onClose }: { active: Active; onNe
   return createPortal(
     <>
       {/* Clicks on the dimmed page do nothing, so the tour isn't lost by accident. */}
-      <div className="fixed inset-0 z-[1000]" aria-hidden />
+      <div className="fixed inset-0 z-[1000]" aria-hidden {...{ [OVERLAY_ATTR]: '' }} />
       <div
         ref={holeRef}
         aria-hidden
@@ -373,6 +463,7 @@ function TourOverlay({ active, onNext, onBack, onClose }: { active: Active; onNe
       />
       <div
         ref={bubbleRef}
+        {...{ [OVERLAY_ATTR]: '' }}
         role="dialog"
         aria-modal="true"
         aria-label={step.title}
