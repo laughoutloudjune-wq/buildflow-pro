@@ -12,7 +12,7 @@ test.describe('Role-based route access', () => {
 
   test('pm can access reports directly', async ({ page }) => {
     await loginAsPm(page)
-    await page.goto('/dashboard/reports/dc-history')
-    await expect(page).toHaveURL(/\/dashboard\/reports\/dc-history/)
+    await page.goto('/dashboard/reports/labor-budget')
+    await expect(page).toHaveURL(/\/dashboard\/reports\/labor-budget/)
   })
 })
