@@ -1,4 +1,5 @@
 'use client'
+import { useTour } from '@/components/tour/TourProvider'
 
 import { useCallback, useEffect, useState, useTransition } from 'react'
 import Link from 'next/link'
@@ -221,6 +222,7 @@ export default function PurchaseRequestDetail({
   /** Called after this request was approved or rejected, so a list that walks through requests can move on to the next one. */
   onDecided?: () => void
 }) {
+  useTour('pr-detail')
   const router = useRouter()
   const toast = useToast()
   const [isPending, startTransition] = useTransition()
@@ -440,6 +442,7 @@ export default function PurchaseRequestDetail({
             <button
               type="button"
               onClick={() => setShowOrdered((v) => !v)}
+              data-tour="pr-hidden"
               className="text-xs font-medium text-indigo-600 hover:text-indigo-800"
             >
               {showOrdered ? 'ซ่อนรายการที่มี PO แล้ว' : `มี PO แล้ว ${orderedCount} รายการถูกซ่อนไว้ · แสดงทั้งหมด`}
@@ -453,6 +456,7 @@ export default function PurchaseRequestDetail({
               <button
                 type="button"
                 onClick={() => setUndoIds({ ids, hasPo: false })}
+                data-tour="pr-undo"
                 disabled={isPending}
                 className="inline-flex items-center gap-1 text-xs font-medium text-indigo-600 hover:text-indigo-800 disabled:opacity-50"
               >
@@ -617,6 +621,7 @@ export default function PurchaseRequestDetail({
                       <button
                         type="button"
                         onClick={() => setSettleFor(item.id)}
+                        data-tour="pr-settle"
                         disabled={isPending}
                         className="font-medium text-slate-500 hover:text-slate-800 disabled:opacity-50"
                       >
@@ -641,6 +646,7 @@ export default function PurchaseRequestDetail({
                       <button
                         type="button"
                         onClick={() => setUndoIds({ ids: [settlement.id], hasPo: poLinks.length > 0 })}
+                        data-tour="pr-undo"
                         disabled={isPending}
                         className="inline-flex items-center gap-1 font-medium text-indigo-600 hover:text-indigo-800 disabled:opacity-50"
                       >

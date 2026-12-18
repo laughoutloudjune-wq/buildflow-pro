@@ -7,6 +7,7 @@ import type { PermissionModule } from '@/lib/permissions'
 import UserMenu from '@/components/layout/UserMenu'
 import NotificationBell from '@/components/layout/NotificationBell'
 import ProjectQuickSwitcher from '@/components/layout/ProjectQuickSwitcher'
+import { TourHelpButton } from '@/components/tour/TourProvider'
 
 export default function Header({
   userEmail,
@@ -42,6 +43,7 @@ export default function Header({
 
       <div className="relative flex flex-shrink-0 items-center gap-2 sm:gap-4">
         {canViewProjects && <ProjectQuickSwitcher />}
+        <TourHelpButton />
         <NotificationBell role={role} />
 
         <div className="border-l border-slate-200/70 pl-2 sm:pl-3">

@@ -96,7 +96,7 @@ export default function Sidebar({
               {visibleSections.map((section) => {
                 const isSectionCollapsed = !collapsed && collapsedSections.has(section.title)
                 return (
-                  <div key={section.title}>
+                  <div key={section.title} data-tour={`nav-section:${section.title}`}>
                     {/* Rail: a colour bar stands in for the section title. */}
                     <div className={`grid transition-[grid-template-rows,opacity] duration-200 ${ease} ${showInRail}`} aria-hidden>
                       <div className="min-h-0 overflow-hidden">
@@ -133,6 +133,7 @@ export default function Sidebar({
                             <Link
                               key={item.href}
                               href={item.href}
+                              data-tour={`nav:${item.href}`}
                               title={item.label}
                               aria-current={isActive ? 'page' : undefined}
                               className={`flex items-center rounded-[10px] text-[14px] font-medium transition-colors ${

@@ -1,4 +1,5 @@
 'use client'
+import { useTour } from '@/components/tour/TourProvider'
 
 import { useDeferredValue, useEffect, useMemo, useState } from 'react'
 import {
@@ -63,6 +64,7 @@ export default function MaterialShop({
   /** 0 removes the material from the basket; '' keeps it while typing. */
   onSetQuantity: (materialId: number, quantity: string) => void
 }) {
+  useTour('material-shop', isOpen)
   const [query, setQuery] = useState('')
   const [category, setCategory] = useState<string | null>(null)
   const [onlyBoq, setOnlyBoq] = useState(false)
@@ -242,7 +244,7 @@ export default function MaterialShop({
               {over ? 'เกิน BOQ · ' : ''}BOQ เหลือ {fmt(Math.max(remaining.remaining, 0))} {remaining.unit}
             </span>
           )}
-          {r.popularity >= POPULAR_MIN && <span className="rounded-full bg-slate-100 px-2 text-[11px] font-medium">ขอบ่อย</span>}
+          {r.popularity >= POPULAR_MIN && <span data-tour="shop-popular" className="rounded-full bg-slate-100 px-2 text-[11px] font-medium">ขอบ่อย</span>}
           {r.approximate && <span className="rounded-full bg-amber-50 px-2 text-[11px] font-medium text-amber-800">ใกล้เคียง</span>}
         </div>
       </div>
@@ -250,7 +252,7 @@ export default function MaterialShop({
   }
 
   const categoryGrid = (
-    <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+    <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3" data-tour="shop-cats">
       {categories.map(([name, count]) => (
         <button
           key={name}
@@ -267,7 +269,7 @@ export default function MaterialShop({
 
   // Wide screens: the categories live in the left side bar under the search.
   const categoryNav = (
-    <nav aria-label="หมวดวัสดุ" className="hidden flex-col gap-0.5 border-t border-slate-100 pt-3 md:flex">
+    <nav aria-label="หมวดวัสดุ" data-tour="shop-cats" className="hidden flex-col gap-0.5 border-t border-slate-100 pt-3 md:flex">
       <h4 className="px-2 pb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">หมวดวัสดุ</h4>
       {[[null, index.length] as [string | null, number], ...categories].map(([name, count]) => {
         const Icon = name ? categoryIcon(name) : Package
@@ -320,7 +322,7 @@ export default function MaterialShop({
             <button type="button" onClick={resetAndClose} aria-label="กลับ" className="p-1 text-slate-500 md:hidden">
               <ChevronLeft className="h-5 w-5" />
             </button>
-            <div className="relative flex-1">
+            <div className="relative flex-1" data-tour="shop-search">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-indigo-500" />
               <input
                 id="pr-material-search"
@@ -360,6 +362,7 @@ export default function MaterialShop({
                 <button
                   type="button"
                   onClick={() => setOnlyBoq((v) => !v)}
+                  data-tour="shop-boq"
                   className={`rounded-full border px-3 py-0.5 text-sm ${onlyBoq ? 'border-indigo-600 bg-indigo-600 text-white' : 'border-slate-200 bg-white'}`}
                 >
                   เฉพาะ BOQ

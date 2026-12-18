@@ -1,11 +1,13 @@
 'use client'
 
 import { useState } from 'react'
+import { useInFrame } from '@/lib/use-in-frame'
 import Sidebar from '@/components/layout/Sidebar'
 import Header from '@/components/layout/Header'
 import { NavHistoryTracker } from '@/lib/nav-history'
 import { DepartmentProvider } from '@/components/layout/DepartmentContext'
 import type { PermissionModule } from '@/lib/permissions'
+import { TourHelpButton, TourMount, TourProvider } from '@/components/tour/TourProvider'
 
 /** A cookie, not localStorage, so the server can read the preference while
  * rendering and emit the correct sidebar width in the first HTML. Reading it
@@ -30,6 +32,7 @@ export default function DashboardShell({
   children: React.ReactNode
 }) {
   const [collapsed, setCollapsed] = useState(initialCollapsed)
+  const inFrame = useInFrame()
 
   const toggleCollapsed = () => {
     setCollapsed((prev) => {
@@ -39,8 +42,21 @@ export default function DashboardShell({
     })
   }
 
+  if (inFrame) {
+    // Inside a hub popup: just the page, no sidebar or header.
+    return (
+      <DepartmentProvider permissions={permissions}>
+        <TourProvider userKey={userEmail || 'anon'} role={role}>
+          <div className="min-h-screen bg-background p-4">{children}</div>
+          <TourHelpButton floating />
+        </TourProvider>
+      </DepartmentProvider>
+    )
+  }
+
   return (
     <DepartmentProvider permissions={permissions}>
+    <TourProvider userKey={userEmail || 'anon'} role={role}>
     <NavHistoryTracker />
     <div className="flex h-screen overflow-hidden bg-background">
       <Sidebar permissions={permissions} collapsed={collapsed} onToggleCollapsed={toggleCollapsed} />
@@ -55,6 +71,10 @@ export default function DashboardShell({
         </main>
       </div>
     </div>
+    {/* The new-menu tour belongs to the whole app: it runs on whichever page is
+        opened first, before that page's own tour (registered last = runs first). */}
+    <TourMount id="menu" />
+    </TourProvider>
     </DepartmentProvider>
   )
 }
