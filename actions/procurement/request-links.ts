@@ -143,7 +143,10 @@ export async function getRequestLinkCandidates(
       for (const o of (typed || []) as unknown as RawOrder[]) orders.set(o.id, o)
     }
 
-    return { lines, orders: Array.from(orders.values()).map(toLinkOrder), projectId: raw.project_id }
+    // Same-project orders first, so a tie on match count still favours the request's own project.
+    const ordered = Array.from(orders.values()).map(toLinkOrder)
+    ordered.sort((a, b) => Number(b.projectId === raw.project_id) - Number(a.projectId === raw.project_id))
+    return { lines, orders: ordered, projectId: raw.project_id }
   } catch (error) {
     return { error: translateError(error instanceof Error ? error.message : 'โหลดข้อมูลไม่สำเร็จ') }
   }
@@ -203,13 +206,18 @@ export async function getOrderLinkCandidates(
     if (reqError) throw new Error(reqError.message)
 
     // Requests from every project are offered; one from another project is tagged with its project name.
-    const lines = ((requests || []) as unknown as {
+    // The PO's own project comes first, so a tie in auto-pairing still favours it.
+    const reqRows = (requests || []) as unknown as {
       id: string
       pr_no: string | null
       project_id: string | null
       projects: Many<{ name: string }>
       purchase_request_items: RawRequestItem[]
-    }[]).flatMap((r) => {
+    }[]
+    const sortedReqs = reqRows
+      .slice()
+      .sort((a, b) => Number(b.project_id === rawOrder.project_id) - Number(a.project_id === rawOrder.project_id))
+    const lines = sortedReqs.flatMap((r) => {
       const other = r.project_id !== rawOrder.project_id ? one(r.projects)?.name : null
       const label = other ? `${r.pr_no ?? 'PR'} (${other})` : r.pr_no
       return (r.purchase_request_items || []).map((i) => toLinkLine(r.id, label, i)).filter((l): l is LinkLine => l != null)
