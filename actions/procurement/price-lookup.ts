@@ -24,11 +24,9 @@ export type PriceLookupMaterial = { id: number; name: string; unit: string; cate
 
 export type PriceLookupData = {
   materials: PriceLookupMaterial[]
-  /** Latest purchases per material id, newest first (at most 5 each). */
+  /** Every purchase per material id, newest first. */
   purchases: Record<number, PricePurchase[]>
 }
-
-const KEEP = 5
 
 type PoJoin = {
   po_no: string | number
@@ -98,10 +96,8 @@ export async function getPriceLookupData(): Promise<PriceLookupData> {
       vatPercent: Number(po.vat_percent) || 0,
     })
   }
-  for (const id of Object.keys(purchases)) {
-    const list = purchases[Number(id)]
+  for (const list of Object.values(purchases)) {
     list.sort((a, b) => b.orderDate.localeCompare(a.orderDate) || b.poNo.localeCompare(a.poNo, undefined, { numeric: true }))
-    purchases[Number(id)] = list.slice(0, KEEP)
   }
 
   return {

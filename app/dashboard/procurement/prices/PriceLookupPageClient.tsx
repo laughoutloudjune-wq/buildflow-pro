@@ -10,6 +10,110 @@ import { highlightParts, indexMaterials, searchMaterials } from '@/lib/procureme
 import type { PriceLookupData, PricePurchase } from '@/actions/procurement/price-lookup'
 
 const MAX_RESULTS = 40
+const TABLE_ROWS = 5
+
+/** Price per unit without VAT, so purchases made on different VAT bases line up. */
+function exVat(p: PricePurchase) {
+  return p.vatType === 'inclusive' && p.vatPercent > 0 ? p.netUnitPrice / (1 + p.vatPercent / 100) : p.netUnitPrice
+}
+
+/** Price history for one material in one unit (units are never mixed on a line). */
+function PriceChart({ list, fallbackUnit }: { list: PricePurchase[]; fallbackUnit: string }) {
+  const unitOf = (p: PricePurchase) => p.unit || fallbackUnit
+  const units = Array.from(new Set(list.map(unitOf)))
+  const [picked, setPicked] = useState<string | null>(null)
+  const unit = picked && units.includes(picked) ? picked : unitOf(list[0])
+  const pts = list
+    .filter((p) => unitOf(p) === unit)
+    .map((p) => ({ t: Date.parse(p.orderDate), v: exVat(p), p }))
+    .sort((a, b) => a.t - b.t)
+  const [hover, setHover] = useState<number | null>(null)
+
+  const W = 600
+  const H = 180
+  const pad = { l: 56, r: 14, t: 12, b: 24 }
+  const vs = pts.map((x) => x.v)
+  const lo = Math.min(...vs)
+  const hi = Math.max(...vs)
+  const span = hi - lo || Math.max(hi * 0.1, 1)
+  const yMin = Math.max(0, lo - span * 0.15)
+  const yMax = hi + span * 0.15
+  const t0 = pts[0].t
+  const t1 = pts[pts.length - 1].t
+  const x = (t: number) => pad.l + (t1 === t0 ? (W - pad.l - pad.r) / 2 : ((t - t0) / (t1 - t0)) * (W - pad.l - pad.r))
+  const y = (v: number) => pad.t + (1 - (v - yMin) / (yMax - yMin)) * (H - pad.t - pad.b)
+  const path = pts.map((q, i) => `${i ? 'L' : 'M'}${x(q.t).toFixed(1)},${y(q.v).toFixed(1)}`).join(' ')
+  const shown = hover != null ? pts[hover] : pts[pts.length - 1]
+
+  return (
+    <div className="border-t border-slate-200 px-3 py-3">
+      <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+        <p className="text-xs text-slate-500">
+          กราฟราคาซื้อ (ก่อน VAT, หลังส่วนลดรายการ) · {pts.length} ครั้ง
+        </p>
+        {units.length > 1 && (
+          <div className="flex items-center gap-1 text-xs">
+            <span className="text-slate-500">หน่วย:</span>
+            {units.map((u) => (
+              <button
+                key={u}
+                type="button"
+                onClick={() => {
+                  setPicked(u)
+                  setHover(null)
+                }}
+                className={`rounded-full border px-2 py-0.5 ${u === unit ? 'border-indigo-600 bg-indigo-600 text-white' : 'border-slate-300 text-slate-700'}`}
+              >
+                {u}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+      <svg viewBox={`0 0 ${W} ${H}`} className="h-auto w-full" role="img" aria-label="กราฟประวัติราคาซื้อ">
+        {[0, 0.5, 1].map((f) => {
+          const v = yMin + (yMax - yMin) * f
+          return (
+            <g key={f}>
+              <line x1={pad.l} x2={W - pad.r} y1={y(v)} y2={y(v)} stroke="#e2e8f0" />
+              <text x={pad.l - 6} y={y(v) + 3} textAnchor="end" fontSize="10" fill="#64748b">
+                {money(v)}
+              </text>
+            </g>
+          )
+        })}
+        <text x={pad.l} y={H - 6} fontSize="10" fill="#64748b">
+          {thaiDate(pts[0].p.orderDate)}
+        </text>
+        {pts.length > 1 && (
+          <text x={W - pad.r} y={H - 6} textAnchor="end" fontSize="10" fill="#64748b">
+            {thaiDate(pts[pts.length - 1].p.orderDate)}
+          </text>
+        )}
+        {pts.length > 1 && <path d={path} fill="none" stroke="#4f46e5" strokeWidth="2" />}
+        {pts.map((q, i) => (
+          <circle
+            key={i}
+            cx={x(q.t)}
+            cy={y(q.v)}
+            r={hover === i ? 5 : 3.5}
+            fill="#4f46e5"
+            onMouseEnter={() => setHover(i)}
+            onClick={() => setHover(i)}
+            style={{ cursor: 'pointer' }}
+          />
+        ))}
+      </svg>
+      <p className="text-xs text-slate-600">
+        {thaiDate(shown.p.orderDate)} · {shown.p.supplier || 'ไม่ระบุร้าน'} · PO {shown.p.poNo} ·{' '}
+        <span className="font-medium">
+          {money(shown.v)} บาท/{unit}
+        </span>
+        {shown.p.vatType === 'inclusive' && shown.p.vatPercent > 0 && <span className="text-slate-400"> (ตัด VAT ออกจาก {money(shown.p.netUnitPrice)})</span>}
+      </p>
+    </div>
+  )
+}
 
 const money = (n: number) => n.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 const qtyFmt = (n: number) => n.toLocaleString('th-TH', { maximumFractionDigits: 3 })
@@ -123,9 +227,10 @@ export default function PriceLookupPageClient({ data }: { data: PriceLookupData 
                     </div>
                   )}
                 </button>
+                {open && list.length > 0 && <PriceChart key={r.item.id} list={list} fallbackUnit={r.item.unit} />}
                 {open && list.length > 0 && (
                   <div className="border-t border-slate-200 px-3 py-2">
-                    <p className="mb-1 text-xs text-slate-500">ซื้อล่าสุด {list.length} ครั้ง</p>
+                    <p className="mb-1 text-xs text-slate-500">ซื้อล่าสุด {Math.min(list.length, TABLE_ROWS)} จาก {list.length} ครั้ง</p>
                     <table className="w-full table-fixed text-xs">
                       <thead>
                         <tr className="text-left text-slate-500">
@@ -138,7 +243,7 @@ export default function PriceLookupPageClient({ data }: { data: PriceLookupData 
                         </tr>
                       </thead>
                       <tbody>
-                        {list.map((p, i) => (
+                        {list.slice(0, TABLE_ROWS).map((p, i) => (
                           <tr key={`${p.purchaseOrderId}-${i}`} className="border-t border-slate-100 align-top">
                             <td className="py-1">{thaiDate(p.orderDate)}</td>
                             <td className="break-words py-1">{p.supplier || '-'}</td>
