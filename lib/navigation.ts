@@ -16,6 +16,7 @@ import {
   ClipboardCheck,
   CalendarDays,
   History,
+  Search,
 } from 'lucide-react'
 import type { PermissionModule } from '@/lib/permissions'
 
@@ -155,6 +156,7 @@ export const DEPARTMENTS: Department[] = [
     items: [
       { icon: ShoppingCart, label: 'คำขอซื้อ (PR)', href: '/dashboard/procurement/requests', permission: 'procurement' },
       { icon: Truck, label: 'ใบสั่งซื้อ (PO)', href: '/dashboard/procurement/orders', permission: 'procurement' },
+      { icon: Search, label: 'ค้นราคาซื้อล่าสุด', href: '/dashboard/procurement/prices', permission: 'procurement' },
       { icon: PackageCheck, label: 'ใบรับสินค้า', href: '/dashboard/procurement/receipts', permission: 'procurement' },
       { icon: Wallet, label: 'ใบสำคัญจ่าย', href: '/dashboard/procurement/payments', permission: ['procurement', 'billing'] },
       { icon: History, label: 'ประวัติเอกสาร', href: '/dashboard/procurement/history', permission: 'procurement' },
