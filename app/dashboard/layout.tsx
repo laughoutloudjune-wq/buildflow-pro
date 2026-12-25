@@ -1,6 +1,7 @@
 import { cookies } from 'next/headers'
 import { redirect } from 'next/navigation'
 import DashboardShell, { SIDEBAR_COLLAPSED_COOKIE } from '@/components/layout/DashboardShell'
+import ChristmasEasterEgg from '@/components/seasonal/ChristmasEasterEgg'
 import { getDashboardSession, permissionsForRole } from '@/lib/auth/route-access'
 
 export default async function DashboardLayout({
@@ -34,6 +35,7 @@ export default async function DashboardLayout({
       initialCollapsed={initialCollapsed}
     >
       {children}
+      <ChristmasEasterEgg />
     </DashboardShell>
   )
 }
